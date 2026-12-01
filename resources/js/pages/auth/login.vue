@@ -3,7 +3,7 @@ import AppNotice from '@/components/AppNotice.vue';
 import AppBrand from '@/components/AppBrand.vue';
 import AppButton from '@/components/AppButton.vue';
 import { Input } from '@/components/ui/input';
-import { Head, Link, useForm } from '@inertiajs/vue3';
+import { Head, Link, useForm, usePage } from '@inertiajs/vue3';
 import { computed } from 'vue';
 const props = defineProps<{
     canResetPassword?: boolean;
@@ -12,6 +12,7 @@ const props = defineProps<{
     errors?: Record<string, string>;
 }>();
 const form = useForm({ email: '', password: '', remember: false });
+const page = usePage<any>();
 const submit = () => form.post('/login');
 const error = computed(() => form.errors.email || form.errors.password);
 </script>
@@ -55,8 +56,13 @@ const error = computed(() => form.errors.email || form.errors.password);
                 <Link href="/register">Fazer cadastro</Link></small
             >
             <small
-                ><a href="/privacidade">Privacidade</a> ·
-                <a href="/termos">Termos</a> · <a href="/suporte">Suporte</a> ·
+                ><template v-if="page.props.brand?.privacy_url"
+                    ><a :href="page.props.brand.privacy_url">Privacidade</a> ·
+                </template>
+                <template v-if="page.props.brand?.terms_url"
+                    ><a :href="page.props.brand.terms_url">Termos</a>
+                    · </template
+                ><a href="/suporte">Suporte</a> ·
                 <a href="/exclusao-de-conta">Solicitar exclusão</a></small
             >
         </form>

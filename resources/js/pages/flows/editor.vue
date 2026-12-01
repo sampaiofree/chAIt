@@ -20,6 +20,7 @@ import FlowTransferActions, {
     type FlowImportResult,
 } from '@/components/FlowTransferActions.vue';
 import { flowPendingIssues } from '@/lib/flowPending';
+import { layoutFlow } from '@/lib/flowLayout';
 import { flowOutputs, type FlowMenuData } from '@/lib/flowMenu';
 import { Textarea } from '@/components/ui/textarea';
 import {
@@ -28,6 +29,7 @@ import {
     Sparkles,
     GitBranch,
     SlidersHorizontal,
+    Network,
     Bot,
     Plus,
     Minus,
@@ -930,6 +932,71 @@ const {
 const editorControlsDisabled = computed(
     () => !canEdit.value || aiRunning.value || assistantBusy.value,
 );
+const organizing = ref(false);
+const layoutNodes = computed(() =>
+    nodes.value.map((node) => {
+        const dimensions = findNode(node.id)?.dimensions;
+
+        return {
+            id: node.id,
+            width: dimensions?.width ?? 0,
+            height: dimensions?.height ?? 0,
+            isStart: node.data.nodeType === 'start',
+        };
+    }),
+);
+const canAutoOrganize = computed(
+    () =>
+        !editorControlsDisabled.value &&
+        !organizing.value &&
+        layoutNodes.value.length > 1 &&
+        layoutNodes.value.every(
+            ({ width, height }) =>
+                Number.isFinite(width) &&
+                Number.isFinite(height) &&
+                width > 0 &&
+                height > 0,
+        ),
+);
+
+async function autoOrganize() {
+    if (!canAutoOrganize.value) return;
+
+    organizing.value = true;
+    canvasNotice.value = '';
+    menu.value = { open: false, context: null };
+
+    try {
+        const positions = layoutFlow(layoutNodes.value, edges.value);
+        nodes.value = nodes.value.map((node) => ({
+            ...node,
+            position: positions.get(node.id)!,
+        }));
+        markDirty();
+        await nextTick();
+        const toolbarHeight = canvas.value
+            ?.querySelector<HTMLElement>('.canvas-top')?.offsetHeight ?? 44;
+        await fitView({
+            padding: {
+                top: `${toolbarHeight + 32}px`,
+                right: '24px',
+                bottom: '80px',
+                left: '24px',
+            },
+            duration: 250,
+            minZoom: 0.1,
+            maxZoom: 1,
+        });
+        onMoveEnd();
+    } catch (error) {
+        canvasNotice.value =
+            error instanceof Error
+                ? error.message
+                : 'Não foi possível organizar o fluxo.';
+    } finally {
+        organizing.value = false;
+    }
+}
 const assistantBusy = computed(
     () => assistantRequestBusy.value || assistant.replacing.value,
 );
@@ -3301,6 +3368,7 @@ onBeforeUnmount(() =>
                     class="canvas-flow"
                     :is-valid-connection="connectionAllowed"
                     :default-viewport="viewport"
+                    :min-zoom="0.1"
                     :delete-key-code="null"
                     @connect="connect"
                     @pane-click="onPaneClick"
@@ -3338,6 +3406,15 @@ onBeforeUnmount(() =>
                     </Controls>
                 </VueFlow>
                 <div class="canvas-top">
+                    <AppButton
+                        :disabled="!canAutoOrganize"
+                        :loading="organizing"
+                        variant="secondary"
+                        @click="autoOrganize"
+                    >
+                        <Network v-if="!organizing" :size="16" aria-hidden="true" />
+                        Auto-organizar
+                    </AppButton>
                     <AppButton
                         :disabled="!canEdit || aiRunning || assistantBusy"
                         v-if="selectedEdgeId"
@@ -3960,7 +4037,11 @@ onBeforeUnmount(() =>
 }
 .canvas-top {
     flex-wrap: wrap;
+    justify-content: flex-end;
     max-width: calc(100% - 32px);
+}
+.canvas-top .block-menu {
+    top: calc(100% + 8px);
 }
 .canvas-top button {
     font-size: 12px;

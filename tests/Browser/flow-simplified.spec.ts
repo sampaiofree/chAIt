@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
+import type { FlowGraph } from '../../resources/js/composables/useFlowAssistant';
 
 async function createFlow(page: Page) {
     await page.goto('/login');
@@ -115,15 +116,176 @@ test('an imported flow activates and becomes editable again only after inactivat
     });
     await expect(page.getByLabel('Nome do fluxo')).toBeDisabled();
     await expect(
+        page.getByRole('button', { name: 'Auto-organizar', exact: true }),
+    ).toBeDisabled();
+    await expect(
+        other.getByRole('button', { name: 'Auto-organizar', exact: true }),
+    ).toBeDisabled();
+    await expect(
         page.getByRole('button', { name: 'Assistente IA' }),
     ).toBeDisabled();
     await page.getByRole('button', { name: 'Inativar', exact: true }).click();
     await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
     await expect(page.getByLabel('Nome do fluxo')).toBeEnabled();
+    await expect(
+        page.getByRole('button', { name: 'Auto-organizar', exact: true }),
+    ).toBeEnabled();
     await expect(other.getByText('Inativo', { exact: true })).toBeVisible({
         timeout: 10000,
     });
 });
+
+for (const width of [1440, 390]) {
+    test(`auto-organize separates blocks and persists the layout at ${width}px`, async ({
+        page,
+        context,
+    }) => {
+        await page.setViewportSize({ width, height: 900 });
+        const endpoint = await createFlow(page);
+        const organize = page.getByRole('button', {
+            name: 'Auto-organizar',
+            exact: true,
+        });
+        await expect(organize).toBeDisabled();
+        const document = {
+            format: 'chait-flow',
+            schema_version: '1.0',
+            name: 'Blocos sobrepostos',
+            dependencies: { tags: [], fields: [] },
+            nodes: [
+                { id: 'start', type: 'start', data: { label: 'Início' } },
+                ...['Mensagem longa', 'Continuação', 'Bloco desconectado'].map(
+                    (label, index) => ({
+                        id: `content-${index}`,
+                        type: 'content',
+                        data: {
+                            label,
+                            items: [
+                                {
+                                    id: `item-${index}`,
+                                    kind: 'text',
+                                    text: 'Olá! '.repeat(index === 0 ? 30 : 1),
+                                },
+                            ],
+                        },
+                    }),
+                ),
+            ].map((node) => ({ ...node, position: { x: 80, y: 80 } })),
+            edges: [
+                { source: 'start', output: 'next', target: 'content-0' },
+                { source: 'content-0', output: 'next', target: 'content-1' },
+            ],
+        };
+        await page.getByRole('button', { name: 'Ações do fluxo' }).click();
+        await page.getByRole('menuitem', { name: 'Importar JSON' }).click();
+        await page.getByLabel('Conteúdo JSON').fill(JSON.stringify(document));
+        await page.getByRole('button', { name: 'Validar JSON' }).click();
+        await page
+            .getByRole('button', { name: 'Confirmar importação' })
+            .click();
+        await expect(organize).toBeEnabled();
+        const readGraph = async (): Promise<FlowGraph> =>
+            (await (await page.request.get(`${endpoint}/assistant`)).json())
+                .data.flow.graph;
+        const before = await readGraph();
+        expect(
+            before.nodes.every(
+                ({ position }) => position.x === 80 && position.y === 80,
+            ),
+        ).toBeTruthy();
+        const other = await context.newPage();
+        await other.goto(endpoint);
+        await expect(
+            other.getByRole('button', { name: 'Auto-organizar', exact: true }),
+        ).toBeDisabled();
+        await other.close();
+
+        await organize.focus();
+        await page.keyboard.press('Enter');
+        await expect(organize).toBeEnabled();
+        await expect
+            .poll(async () => {
+                const graph = await readGraph();
+                return new Set(
+                    graph.nodes.map(
+                        ({ position }) => `${position.x},${position.y}`,
+                    ),
+                ).size;
+            })
+            .toBe(4);
+        await expect(
+            page.getByText('Todas as alterações salvas'),
+        ).toBeVisible();
+        const after = await readGraph();
+        // The existing save serializer adds defaults to imported graphs.
+        expect(after.edges).toHaveLength(before.edges.length);
+        expect(after.edges).toMatchObject(before.edges);
+        expect(after.nodes).toHaveLength(before.nodes.length);
+        expect(after.nodes).toMatchObject(
+            before.nodes.map(({ id, type, data }) => ({ id, type, data })),
+        );
+        const blocks = page.locator('.vue-flow__node');
+        await expect(blocks).toHaveCount(4);
+        const bounds = await blocks.evaluateAll((elements) =>
+            elements.map((element) => {
+                const { x, y, width, height } = element.getBoundingClientRect();
+                return { x, y, width, height };
+            }),
+        );
+
+        for (let index = 0; index < bounds.length; index++) {
+            const a = bounds[index];
+
+            for (const b of bounds.slice(index + 1)) {
+                expect(
+                    a.x + a.width <= b.x ||
+                        b.x + b.width <= a.x ||
+                        a.y + a.height <= b.y ||
+                        b.y + b.height <= a.y,
+                ).toBeTruthy();
+            }
+        }
+
+        const canvasBounds = (await page
+            .locator('.canvas-flow')
+            .boundingBox())!;
+        const toolbarBounds = (await page
+            .locator('.canvas-top')
+            .boundingBox())!;
+        const controlsBounds = (await page
+            .locator('.vue-flow__controls')
+            .boundingBox())!;
+
+        for (const bound of bounds) {
+            expect(bound.x).toBeGreaterThanOrEqual(canvasBounds.x);
+            expect(bound.x + bound.width).toBeLessThanOrEqual(
+                canvasBounds.x + canvasBounds.width,
+            );
+            expect(bound.y).toBeGreaterThanOrEqual(
+                toolbarBounds.y + toolbarBounds.height,
+            );
+            expect(bound.y + bound.height).toBeLessThanOrEqual(
+                controlsBounds.y,
+            );
+        }
+
+        const buttonBounds = (await organize.boundingBox())!;
+        expect(buttonBounds.x).toBeGreaterThanOrEqual(0);
+        expect(buttonBounds.x + buttonBounds.width).toBeLessThanOrEqual(width);
+        await page.screenshot({
+            path: `artifacts/flow-auto-organize-${width}.png`,
+        });
+        await page.reload();
+        await expect(organize).toBeEnabled();
+        expect(await readGraph()).toEqual(after);
+        await organize.click();
+        await expect(organize).toBeEnabled();
+        await expect(
+            page.getByText('Todas as alterações salvas'),
+        ).toBeVisible();
+        expect((await readGraph()).nodes).toEqual(after.nodes);
+    });
+}
 
 test('changes made while a save is in flight are saved afterwards', async ({
     page,

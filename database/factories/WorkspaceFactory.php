@@ -3,6 +3,7 @@
 namespace Database\Factories;
 
 use App\Models\Workspace;
+use App\Services\Tenancy\TenantContext;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Support\Str;
 
@@ -18,6 +19,7 @@ class WorkspaceFactory extends Factory
         $name = fake()->company();
 
         return [
+            'tenant_id' => fn () => app(TenantContext::class)->current()->id,
             'name' => $name,
             'slug' => Str::slug($name).'-'.fake()->unique()->numberBetween(100, 999),
             'timezone' => 'America/Sao_Paulo',

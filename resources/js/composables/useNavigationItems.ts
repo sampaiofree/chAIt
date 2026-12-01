@@ -15,6 +15,36 @@ export function useNavigationItems() {
         () => page.props.currentWorkspace ?? page.props.workspace,
     );
     const items = computed(() => [
+        ...(page.props.isAgencyAdmin
+            ? [
+                  {
+                      id: 'clients',
+                      title: 'Clientes',
+                      mobileTitle: 'Clientes',
+                      href: '/agencia/clientes',
+                      icon: UsersRound,
+                      active: page.url.startsWith('/agencia/clientes'),
+                  },
+                  {
+                      id: 'registrations',
+                      title: 'Cadastros automáticos',
+                      mobileTitle: 'Cadastros',
+                      href: '/agencia/cadastros-automaticos',
+                      icon: Workflow,
+                      active: page.url.startsWith(
+                          '/agencia/cadastros-automaticos',
+                      ),
+                  },
+                  {
+                      id: 'agency',
+                      title: 'Agência',
+                      mobileTitle: 'Agência',
+                      href: '/agencia/configuracoes',
+                      icon: Settings,
+                      active: page.url.startsWith('/agencia/configuracoes'),
+                  },
+              ]
+            : []),
         ...(page.props.canViewLeads && workspace.value
             ? [
                   {
@@ -79,23 +109,37 @@ export function useNavigationItems() {
                       mobileTitle: 'Administração',
                       href: '/admin/usuarios',
                       icon: ShieldCheck,
-                      active: page.url.startsWith('/admin/'),
+                      active:
+                          page.url.startsWith('/admin/') &&
+                          !page.url.startsWith('/admin/agencias'),
+                  },
+                  {
+                      id: 'agencies',
+                      title: 'Agências',
+                      mobileTitle: 'Agências',
+                      href: '/admin/agencias',
+                      icon: UsersRound,
+                      active: page.url.startsWith('/admin/agencias'),
                   },
               ]
             : []),
     ]);
     const bottomItems = computed(() =>
-        ['conversations', 'leads', 'flows', 'automation', 'settings'].flatMap(
-            (id) => items.value.filter((item) => item.id === id),
-        ),
+        (page.props.isAgencyAdmin && !workspace.value
+            ? ['clients', 'registrations', 'agency', 'settings']
+            : ['conversations', 'leads', 'flows', 'automation', 'settings']
+        ).flatMap((id) => items.value.filter((item) => item.id === id)),
     );
 
     const homeHref = computed(() =>
-        page.props.canViewChat
-            ? '/dashboard'
-            : items.value.find((item) =>
-                  ['leads', 'flows', 'settings'].includes(item.id),
-              )?.href || '/settings/profile',
+        page.props.isAgencyAdmin
+            ? '/agencia/clientes'
+            : page.props.canViewChat
+              ? '/dashboard'
+              : items.value.find((item) =>
+                    ['leads', 'flows', 'settings'].includes(item.id),
+                )?.href || '/settings/profile',
     );
+
     return { items, bottomItems, workspace, homeHref };
 }

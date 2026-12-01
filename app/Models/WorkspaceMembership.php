@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\WorkspaceRole;
 use Database\Factories\WorkspaceMembershipFactory;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -24,6 +25,17 @@ class WorkspaceMembership extends Pivot
         'can_view_own' => true,
         'can_view_all' => false,
     ];
+
+    protected static function booted(): void
+    {
+        static::saving(function (self $membership): void {
+            $userTenant = User::withoutGlobalScope('tenant')->whereKey($membership->user_id)->value('tenant_id');
+            $workspaceTenant = Workspace::withoutGlobalScope('tenant')->whereKey($membership->workspace_id)->value('tenant_id');
+            if (! $userTenant || (int) $userTenant !== (int) $workspaceTenant) {
+                throw new AuthorizationException('Usuário e workspace devem pertencer ao mesmo ambiente.');
+            }
+        });
+    }
 
     protected function casts(): array
     {

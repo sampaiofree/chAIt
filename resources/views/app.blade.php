@@ -4,6 +4,7 @@
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
         <meta name="csrf-token" content="{{ csrf_token() }}">
+        <meta name="application-name" content="{{ $brand['name'] ?? config('app.name') }}">
 
         {{-- Inline script to detect system dark mode preference and apply it immediately --}}
         <script>
@@ -76,26 +77,36 @@
             .startup-brand-end { clip-path: inset(0 0 0 84%); }
         </style>
 
+        @if($brand['is_agency'] ?? false)
+            <link rel="icon" data-tenant-favicon href="{{ $brand['favicon_url'] ?: 'data:,' }}" type="image/png">
+        @else
         <link rel="icon" href="/favicon.ico?v=chait-1" sizes="16x16 32x32">
         <link rel="icon" href="/favicon-16x16.png?v=chait-1" type="image/png" sizes="16x16">
         <link rel="icon" href="/favicon-32x32.png?v=chait-1" type="image/png" sizes="32x32">
         <link rel="apple-touch-icon" href="/brand/app-icon.png">
+        @endif
 
         <link rel="preconnect" href="https://fonts.bunny.net">
         <link href="https://fonts.bunny.net/css?family=inter:400,500,600,700" rel="stylesheet" />
 
         @vite(['resources/css/app.css', 'resources/js/app.ts', "resources/js/pages/{$page['component']}.vue"])
         <x-inertia::head>
-            <title>{{ config('app.name', 'Laravel') }}</title>
+            <title>{{ $brand['name'] ?? config('app.name', 'Laravel') }}</title>
         </x-inertia::head>
     </head>
     <body class="font-sans antialiased">
         <div id="app-startup" role="status" aria-live="polite" aria-label="Carregando aplicativo">
+            @if($brand['is_agency'] ?? false)
+            <span role="img" aria-label="{{ $brand['name'] }}" style="font-size:24px;font-weight:700">
+                @if($brand['logo_url'])<img src="{{ $brand['logo_url'] }}" alt="{{ $brand['name'] }}" style="max-width:180px;max-height:80px">@else{{ $brand['name'] }}@endif
+            </span>
+            @else
             <span class="startup-brand" role="img" aria-label="chAIt">
                 <img src="/brand/logo.png" alt="">
                 <img class="startup-brand-light startup-brand-start" src="/brand/logo.png" alt="" aria-hidden="true">
                 <img class="startup-brand-light startup-brand-end" src="/brand/logo.png" alt="" aria-hidden="true">
             </span>
+            @endif
             <span class="startup-status"><span class="startup-spinner" aria-hidden="true"></span>Carregando…</span>
             <button id="app-startup-retry" type="button" hidden onclick="location.reload()">Recarregar</button>
         </div>

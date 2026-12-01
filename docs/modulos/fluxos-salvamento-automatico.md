@@ -4,6 +4,8 @@ O fluxo possui um único conteúdo visível e os estados **ativo** e **inativo**
 
 No fluxo inativo, o editor salva alterações automaticamente após uma pausa de 500 ms. Uma gravação pendente precisa terminar antes da ativação. O indicador informa quando há falha, e a tela mantém as alterações locais enquanto tenta novamente. O servidor valida a estrutura durante a gravação; a ativação valida também o conteúdo e as referências necessárias à execução.
 
+O botão **Auto-organizar**, ao lado de **Adicionar bloco**, distribui todos os blocos de cima para baixo conforme suas conexões, com espaço entre ramos e grupos desconectados ao lado do fluxo principal. A organização considera as dimensões reais dos blocos, enquadra o resultado e salva as posições automaticamente, preservando conteúdo e conexões. A ação segue os bloqueios de edição e fica indisponível enquanto os blocos carregam ou há menos de dois blocos.
+
 Uma aba por vez assume a edição. O bloqueio é renovado a cada 20 segundos e expira após 60 segundos; outras abas exibem quem está editando. A IA mantém o planejamento e a aprovação existentes, mas suas alterações são gravadas no fluxo. Somente o usuário ativa; a IA não ativa o fluxo.
 
 Inativar impede novas entradas e encerra as execuções existentes, inclusive suas esperas, menus e sessões de IA. Respostas externas ou mensagens já encaminhadas podem terminar; trabalhos posteriores verificam o estado antes de continuar. A reativação não retoma execuções encerradas.

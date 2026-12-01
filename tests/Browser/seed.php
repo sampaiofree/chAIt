@@ -26,6 +26,7 @@ if (! $app->environment('testing') || config('database.default') !== 'pgsql'
     throw new RuntimeException('Browser fixtures require an isolated test database.');
 }
 User::factory()->create(['name' => 'Administrador da plataforma', 'email' => User::SYSTEM_ADMIN_EMAIL]);
+require __DIR__.'/agency-fixtures.php';
 $admin = User::factory()->create(['name' => 'Admin de teste', 'email' => 'admin@example.test']);
 $workspace = $admin->fresh()->currentWorkspace;
 $workspace->update(['name' => 'Workspace de revisão visual', 'timezone' => 'America/Sao_Paulo']);
@@ -63,3 +64,5 @@ $sequence = Sequence::create(['workspace_id' => $workspace->id, 'name' => 'Pós-
 app(SequenceDefinitionService::class)->publish($sequence, $workspace, $admin, 1);
 $sequenceContact = Contact::factory()->create(['workspace_id' => $workspace->id]);
 $sequenceThread = Thread::factory()->create(['workspace_id' => $workspace->id, 'uazapi_connection_id' => UazapiConnection::where('workspace_id', $workspace->id)->value('id'), 'contact_id' => $sequenceContact->id, 'status' => 'bot', 'human_opened_at' => null]);
+
+require __DIR__.'/registration-fixtures.php';

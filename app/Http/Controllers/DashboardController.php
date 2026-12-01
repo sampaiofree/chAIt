@@ -16,6 +16,9 @@ class DashboardController extends Controller
     public function __invoke(Request $request): Response|RedirectResponse
     {
         $user = $request->user();
+        if ($user->isAgencyAdmin() && ! $user->currentWorkspace) {
+            return redirect('/agencia/clientes');
+        }
         $workspace = $user->currentWorkspace ?? $user->availableWorkspaces()->first();
         abort_if(! $workspace instanceof Workspace, 403, 'Nenhum workspace disponível para este usuário.');
 

@@ -24,6 +24,7 @@ function connectedUazapiFixture(array $attributes = []): UazapiConnection
 {
     $connection = UazapiConnection::factory()->create($attributes);
     Cache::put('chat-access:'.$connection->id, ['allowed' => true, 'status' => 'connected'], 60);
+
     return $connection;
 }
 
@@ -71,7 +72,7 @@ test('workspace admin creates a protected UAZAPI instance and receives its QR co
     $workspace = $user->fresh()->currentWorkspace;
 
     $response = $this->actingAs($user)
-        ->postJson(route('workspaces.uazapi.connect', $workspace))
+        ->postJson(config('app.url').route('workspaces.uazapi.connect', $workspace, false))
         ->assertOk()
         ->assertJsonPath('data.status', 'connecting')
         ->assertJsonPath('data.qr_code', 'qr-test-payload');

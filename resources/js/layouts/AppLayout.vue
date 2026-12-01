@@ -44,20 +44,28 @@ const stopNavigationFinish = router.on('finish', ({ detail: { visit } }) => {
 const { expanded, mobileOpen, mobileChatDetail, toggle } = useNavigation(
     page.props.sidebarOpen === true,
 );
-const flowEditor = computed(() => /^\/workspaces\/\d+\/flows\/\d+(?:[/?#]|$)/.test(page.url));
+const flowEditor = computed(() =>
+    /^\/workspaces\/\d+\/flows\/\d+(?:[/?#]|$)/.test(page.url),
+);
 const title = computed(() =>
-    page.url.startsWith('/admin/')
-        ? 'Administração'
-        : page.url.startsWith('/settings/') ||
-            /\/workspaces\/\d+\/webhooks(?:\/|\?|$)/.test(page.url)
-          ? 'Configurações'
-          : page.url.startsWith('/dashboard')
-            ? 'Conversas'
-            : /\/leads(?:\/|\?|$)/.test(page.url)
-              ? 'Leads'
-              : /\/sequences(?:\/|\?|$)|\/flow-triggers/.test(page.url)
-                ? 'Automação'
-                : 'Fluxos',
+    page.url.startsWith('/agencia/cadastros-automaticos')
+        ? 'Cadastros automáticos'
+        : page.url.startsWith('/agencia/clientes')
+          ? 'Clientes'
+          : page.url.startsWith('/agencia/configuracoes')
+            ? 'Agência'
+            : page.url.startsWith('/admin/')
+              ? 'Administração'
+              : page.url.startsWith('/settings/') ||
+                  /\/workspaces\/\d+\/webhooks(?:\/|\?|$)/.test(page.url)
+                ? 'Configurações'
+                : page.url.startsWith('/dashboard')
+                  ? 'Conversas'
+                  : /\/leads(?:\/|\?|$)/.test(page.url)
+                    ? 'Leads'
+                    : /\/sequences(?:\/|\?|$)|\/flow-triggers/.test(page.url)
+                      ? 'Automação'
+                      : 'Fluxos',
 );
 watch(
     () => page.url,

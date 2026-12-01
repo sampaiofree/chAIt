@@ -157,7 +157,7 @@ async function importFlow() {
 async function copyErrors() {
     try {
         await navigator.clipboard.writeText(
-            'Erros de importação CHAIT (chait-flow 1.0):\n' +
+            'Erros de importação de fluxos (chait-flow 1.0):\n' +
                 errors.value.join('\n'),
         );
         copied.value = true;

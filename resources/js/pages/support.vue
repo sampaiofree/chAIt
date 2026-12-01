@@ -1,34 +1,46 @@
 <script setup lang="ts">
 import AppBrand from '@/components/AppBrand.vue';
-import { Head } from '@inertiajs/vue3';
+import { Head, usePage } from '@inertiajs/vue3';
+import { computed } from 'vue';
 import { ArrowUpRight, Mail } from '@lucide/vue';
+const page = usePage<any>();
+const brand = computed(() => page.props.brand);
+const displayName = computed(() =>
+    brand.value.is_agency ? brand.value.name : 'CHAIT',
+);
 </script>
 
 <template>
-    <Head title="Suporte CHAIT">
+    <Head :title="`Suporte ${displayName}`">
         <meta
             name="description"
-            content="Precisa de ajuda com o CHAIT? Entre em contato pelo e-mail suporte@chait.com."
+            :content="`Precisa de ajuda com ${displayName}? Entre em contato com o suporte.`"
         />
     </Head>
     <main class="support-page">
         <article class="support-content" aria-labelledby="support-title">
             <div class="support-brand"><AppBrand /></div>
             <header>
-                <p class="eyebrow">Suporte CHAIT</p>
+                <p class="eyebrow">Suporte {{ displayName }}</p>
                 <h1 id="support-title">Como podemos ajudar?</h1>
                 <p class="introduction">
                     Se você tem uma dúvida ou encontrou alguma dificuldade com o
-                    CHAIT, fale com a gente.
+                    {{ displayName }}, fale com a gente.
                 </p>
             </header>
-            <a class="contact-card" href="mailto:suporte@chait.com">
+            <a
+                v-if="brand.support_email"
+                class="contact-card"
+                :href="`mailto:${brand.support_email}`"
+            >
                 <span class="mail-icon"
                     ><Mail :size="24" aria-hidden="true"
                 /></span>
                 <span class="contact-text"
                     ><span class="contact-label">Envie um e-mail</span
-                    ><span class="contact-email">suporte@chait.com</span></span
+                    ><span class="contact-email">{{
+                        brand.support_email
+                    }}</span></span
                 >
                 <ArrowUpRight
                     :size="22"
@@ -36,6 +48,10 @@ import { ArrowUpRight, Mail } from '@lucide/vue';
                     class="contact-arrow"
                 />
             </a>
+            <p v-else>
+                Entre em contato diretamente com o administrador responsável
+                pelo seu acesso.
+            </p>
             <section class="guidance" aria-labelledby="guidance-title">
                 <h2 id="guidance-title">Para facilitar o atendimento</h2>
                 <p>Ao escrever, conte um pouco sobre o que aconteceu:</p>
@@ -55,7 +71,7 @@ import { ArrowUpRight, Mail } from '@lucide/vue';
                     acesso.
                 </p>
             </section>
-            <footer>CHAIT · Estamos aqui para ajudar.</footer>
+            <footer>{{ displayName }} · Estamos aqui para ajudar.</footer>
         </article>
     </main>
 </template>

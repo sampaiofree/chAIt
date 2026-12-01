@@ -84,9 +84,9 @@ class UazapiChatController extends Controller
         }
 
         $secret = $this->webhookSecret($connection);
-        $uazapi->configureWebhook($connection, route('webhooks.uazapi', [
+        $uazapi->configureWebhook($connection, rtrim(config('app.url'), '/').route('webhooks.uazapi', [
             'connection' => $connection->id, 'secret' => $secret,
-        ]));
+        ], false));
 
         $qr = $uazapi->connect($connection);
         $connection->update(['status' => 'connecting']);

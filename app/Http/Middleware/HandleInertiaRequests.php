@@ -4,7 +4,9 @@ namespace App\Http\Middleware;
 
 use App\Enums\WorkspaceRole;
 use App\Models\Workspace;
+use App\Services\Tenancy\TenantContext;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\View;
 use Inertia\Middleware;
 
 class HandleInertiaRequests extends Middleware
@@ -37,9 +39,15 @@ class HandleInertiaRequests extends Middleware
      */
     public function share(Request $request): array
     {
+        $tenant = app(TenantContext::class)->current();
+        $brand = $tenant->publicBrand();
+        View::share('brand', $brand);
+
         return [
             ...parent::share($request),
-            'name' => config('app.name'),
+            'name' => $brand['name'],
+            'brand' => $brand,
+            'isAgencyAdmin' => $request->user()?->isAgencyAdmin() ?? false,
             'chatRealtime' => ['enabled' => config('chat.enabled'), 'key' => config('broadcasting.connections.reverb.key'), 'host' => config('broadcasting.connections.reverb.options.host'), 'port' => config('broadcasting.connections.reverb.options.port'), 'scheme' => config('broadcasting.connections.reverb.options.scheme')],
             'appearance' => $request->user()?->appearance ?? 'system',
             'auth' => [

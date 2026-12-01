@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Enums\WorkspaceRole;
+use App\Models\Concerns\BelongsToTenant;
 use Database\Factories\WorkspaceFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -12,9 +14,21 @@ use Illuminate\Support\Facades\Storage;
 class Workspace extends Model
 {
     /** @use HasFactory<WorkspaceFactory> */
-    use HasFactory;
+    use BelongsToTenant, HasFactory;
 
     protected $guarded = [];
+
+    protected static function booted(): void
+    {
+        static::created(function (self $workspace): void {
+            if ($principal = $workspace->tenant->principal_user_id) {
+                $workspace->memberships()->create([
+                    'user_id' => $principal, 'role' => WorkspaceRole::Admin->value,
+                    'joined_at' => now(), 'invited_at' => now(), 'last_seen_at' => now(),
+                ]);
+            }
+        });
+    }
 
     public function getIconUrlAttribute(): ?string
     {

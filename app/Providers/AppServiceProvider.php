@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Events\AutomationContextChanged;
+use App\Http\Responses\TenantLoginResponse;
 use App\Models\Note;
 use App\Models\Thread;
 use App\Models\WorkspaceMembership;
@@ -12,12 +13,19 @@ use App\Observers\ChatThreadObserver;
 use App\Services\Chat\ChatPublisher;
 use App\Services\Chat\TransportContext;
 use App\Services\Sequences\SequenceScheduler;
+use App\Services\Tenancy\TenantContext;
+use App\Services\Tenancy\TenantPasswordBrokerManager;
+use App\Services\Tenancy\TenantUserProvider;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
+use Laravel\Fortify\Contracts\LoginResponse;
+use Laravel\Fortify\Contracts\TwoFactorLoginResponse;
+use Laravel\Fortify\Http\Controllers\PasswordResetLinkController;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -26,6 +34,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        $this->app->scoped(TenantContext::class);
+        $this->app->extend('auth.password', fn ($manager, $app) => new TenantPasswordBrokerManager($app));
         $this->app->singleton(TransportContext::class);
         $this->app->singleton(ChatPublisher::class);
     }
@@ -35,6 +45,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        Auth::provider('tenant', fn ($app, $config) => new TenantUserProvider($app['hash'], $config['model']));
+        $this->app->bind(PasswordResetLinkController::class, \App\Http\Controllers\Agency\PasswordResetLinkController::class);
+        $this->app->singleton(LoginResponse::class, TenantLoginResponse::class);
+        $this->app->singleton(TwoFactorLoginResponse::class, TenantLoginResponse::class);
         Event::listen(AutomationContextChanged::class,
             function ($event): void {
                 app(SequenceScheduler::class)->reconcile($event->context);

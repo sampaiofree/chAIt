@@ -1,6 +1,6 @@
 # Documentação do chAIt
 
-> **Atualizado em:** 2026-11-21
+> **Atualizado em:** 2026-11-25
 > **Base desta revisão:** revisão geral estática de 17/10/2026, sem testes ou homologação externa naquela revisão. Em 17/11/2026, inclusão pontual do planejamento de mensagens para IA, com evidências de testes locais registradas no documento específico; Em 21/11/2026, atualização pontual de Conversas, Leads e permissões de visibilidade; não representa nova revisão geral dos módulos.
 > **Fase atual:** fundação do workspace, autenticação, chat WhatsApp, editor/runtime de fluxos, blocos, Assistente IA de Fluxos, Sequências, Webhooks Externos e configurações estão implementados localmente. Leads tem listagem, ficha e cadastro manual implementados. O chat em tempo real depende de ativação e infraestrutura; integrações e operação real mantêm homologações parciais registradas nos documentos específicos.
 
@@ -30,6 +30,10 @@ Desktop e celular usarão a mesma aplicação web, com layout/navegação adapta
 **Homologações registradas:** IA/OpenAI e quatro tipos de mídia com entradas sintéticas e CRM isolado; duas etapas reais de Sequências; apresentação e envio de Botões/Lista e Elemento Botão na conexão local 1; apresentação de Menu no iPhone. Isso não comprova todos os cenários em produção. Seleções interativas pelo webhook público e validação em outras conexões permanecem pendentes conforme os módulos. O código mantém `CHAIT_REALTIME_ENABLED=false` por padrão; implantação, capacidade e tráfego real do novo caminho exigem validação própria.
 
 ## Índice
+
+O [plano de agências e marca própria](planejamento/agencias-white-label.md) registra as decisões AG-01 a AG-21, a implementação local e os passos de homologação e implantação.
+
+O [cadastro automático de clientes por webhook da agência](planejamento/agencias-cadastro-automatico.md) reúne mapeamento, senha temporária, idempotência e entrega de acesso por e-mail.
 
 O [plano de implementação de UX](ux/plano-de-implementacao.md) registra a direção visual, a sequência de trabalho e o andamento da revisão do aplicativo.
 

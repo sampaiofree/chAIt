@@ -2,12 +2,15 @@
 
 use App\Jobs\ProcessFlowExecution;
 use App\Jobs\ReconcileAiSend;
+use App\Models\AgencyRegistrationReceipt;
 use App\Models\ExternalWebhookReceipt;
 use App\Models\FlowExecution;
 use App\Models\UazapiConnection;
+use App\Services\AgencyRegistrations\AccessEmailDelivery;
 use App\Services\Chat\ChatMaintenance;
 use App\Services\Flows\FlowAssetCleanup;
 use App\Services\Flows\FlowMenuRuntime;
+use App\Services\Flows\FlowMessageGrouping;
 use App\Services\Sequences\SequenceScheduler;
 use App\Services\Uazapi\UazapiClient;
 use Illuminate\Foundation\Inspiring;
@@ -33,6 +36,18 @@ Artisan::command('webhooks:prune-receipts', function () {
 
 Schedule::command('webhooks:prune-receipts')->daily()->withoutOverlapping();
 
+Artisan::command('agency-registrations:recover-emails', function () {
+    $count = app(AccessEmailDelivery::class)->recover();
+    $this->info("Envios de acesso encaminhados: {$count}");
+});
+Schedule::command('agency-registrations:recover-emails')->everyMinute()->withoutOverlapping();
+
+Artisan::command('agency-registrations:prune-receipts', function () {
+    $count = AgencyRegistrationReceipt::where('created_at', '<', now()->subDays(30))->delete();
+    $this->info("Recebimentos removidos: {$count}. Operações e proteção contra duplicação preservadas.");
+});
+Schedule::command('agency-registrations:prune-receipts')->daily()->withoutOverlapping();
+
 Artisan::command('menus:tick', function () {
     $count = app(FlowMenuRuntime::class)->tick();
     $this->info("Esperas de Menu verificadas: {$count}");
@@ -55,7 +70,7 @@ Schedule::command('flows:reconcile-sends')->everyMinute()->withoutOverlapping();
 
 Artisan::command('chat:recover', function () {
     app(ChatMaintenance::class)->recover();
-    app(\App\Services\Flows\FlowMessageGrouping::class)->recover();
+    app(FlowMessageGrouping::class)->recover();
 })->purpose('Reencaminha somente eventos e operações já aceitos pelo CHAIT');
 Artisan::command('chat:prune', function () {
     app(ChatMaintenance::class)->prune();

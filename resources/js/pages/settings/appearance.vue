@@ -60,7 +60,7 @@ applyTheme(selected.value);
     <SettingsLayout active="appearance">
         <section class="appearance-content">
             <h1>Aparência</h1>
-            <p>Escolha como o chAIt será exibido nos seus dispositivos.</p>
+            <p>Escolha como o aplicativo será exibido nos seus dispositivos.</p>
 
             <fieldset class="theme-options" :disabled="saving">
                 <legend>Tema</legend>

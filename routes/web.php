@@ -1,8 +1,13 @@
 <?php
 
+use App\Http\Controllers\Admin\AgencyController;
 use App\Http\Controllers\Admin\UserController as AdminUserController;
+use App\Http\Controllers\Agency\ClientController;
+use App\Http\Controllers\Agency\RegistrationWebhookController;
+use App\Http\Controllers\Agency\SettingsController;
 use App\Http\Controllers\Auth\AccountDeletionController;
 use App\Http\Controllers\Auth\PublicRegistrationController;
+use App\Http\Controllers\Auth\TemporaryPasswordController;
 use App\Http\Controllers\Chat\ChatController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\Workspace\CurrentWorkspaceController;
@@ -13,12 +18,14 @@ use App\Http\Controllers\Workspace\FlowTransportController;
 use App\Http\Controllers\Workspace\LeadController;
 use App\Http\Controllers\Workspace\SequenceController;
 use App\Http\Controllers\Workspace\UazapiChatController;
+use App\Http\Middleware\EnsureAgencyAdmin;
 use App\Http\Middleware\EnsureSystemAdmin;
 use App\Http\Middleware\RequireConnectedChat;
 use App\Models\Thread;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Chat\ChatConnectionAccess;
+use App\Services\Tenancy\TenantContext;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -41,8 +48,53 @@ Route::post('/exclusao-de-conta', [AccountDeletionController::class, 'start'])->
 Route::post('/exclusao-de-conta/confirmar', [AccountDeletionController::class, 'confirm'])->middleware('throttle:10,1');
 Route::inertia('/suporte', 'support')->name('support');
 foreach (['privacidade', 'termos'] as $page) {
-    Route::get('/'.$page, fn () => Inertia::render('legal', ['section' => $page, 'legal' => config('legal')]));
+    Route::get('/'.$page, function () use ($page) {
+        $tenant = app(TenantContext::class)->current();
+        if ($tenant->isAgency()) {
+            $url = $page === 'termos' ? $tenant->terms_url : $tenant->privacy_url;
+            abort_unless($url, 404);
+
+            return redirect()->away($url);
+        }
+
+        return Inertia::render('legal', ['section' => $page, 'legal' => config('legal')]);
+    });
 }
+
+Route::middleware(['auth', EnsureSystemAdmin::class])->prefix('admin/agencias')->group(function () {
+    Route::get('/', [AgencyController::class, 'index']);
+    Route::post('/', [AgencyController::class, 'store']);
+    Route::get('/{agency}/editar', [AgencyController::class, 'index']);
+    Route::patch('/{agency}', [AgencyController::class, 'update']);
+});
+
+Route::middleware(['auth', 'verified', EnsureAgencyAdmin::class])->prefix('agencia')->group(function () {
+    Route::prefix('cadastros-automaticos')->group(function () {
+        Route::get('/', [RegistrationWebhookController::class, 'index']);
+        Route::post('/', [RegistrationWebhookController::class, 'store']);
+        Route::get('/{registration}', [RegistrationWebhookController::class, 'edit']);
+        Route::put('/{registration}', [RegistrationWebhookController::class, 'update']);
+        Route::get('/{registration}/snapshot', [RegistrationWebhookController::class, 'poll']);
+        Route::post('/{registration}/sample', [RegistrationWebhookController::class, 'sample']);
+        Route::delete('/{registration}/sample', [RegistrationWebhookController::class, 'clearSample']);
+        Route::post('/{registration}/capture', [RegistrationWebhookController::class, 'capture']);
+        Route::post('/{registration}/simulate', [RegistrationWebhookController::class, 'simulate']);
+        Route::post('/{registration}/rotate', [RegistrationWebhookController::class, 'rotate']);
+        Route::post('/{registration}/deliveries/{delivery}/retry', [RegistrationWebhookController::class, 'retry'])->middleware('throttle:5,1');
+    });
+    Route::get('/clientes', [ClientController::class, 'index']);
+    Route::post('/clientes', [ClientController::class, 'store']);
+    Route::get('/configuracoes', [SettingsController::class, 'edit']);
+    Route::post('/configuracoes', [SettingsController::class, 'update']);
+    Route::put('/configuracoes/smtp', [SettingsController::class, 'smtp']);
+    Route::post('/configuracoes/smtp/testar', [SettingsController::class, 'test'])->middleware('throttle:3,1');
+});
+Route::middleware('auth')->group(function () {
+    Route::get('/primeiro-acesso/senha', [TemporaryPasswordController::class, 'edit']);
+    Route::post('/primeiro-acesso/senha', [TemporaryPasswordController::class, 'update']);
+});
+Route::post('/webhooks/agencia-cadastros/{registrationKey}', [RegistrationWebhookController::class, 'receive'])
+    ->withoutMiddleware(PreventRequestForgery::class);
 Route::middleware(['auth', EnsureSystemAdmin::class])->get('/admin/exclusoes', function () {
     return Inertia::render('admin/deletion-requests', ['requests' => DB::table('account_deletion_requests')->join('users', 'users.id', '=', 'account_deletion_requests.user_id')->select('users.id', 'users.name', 'users.email', 'account_deletion_requests.created_at', 'account_deletion_requests.origin')->latest('account_deletion_requests.created_at')->get()->map(function ($item) {
         $item->workspaces = User::find($item->id)->workspaces()->pluck('name');

@@ -12,12 +12,13 @@ class CurrentWorkspaceController extends Controller
     public function __invoke(Request $request, Workspace $workspace): RedirectResponse
     {
         abort_unless(
-            $request->user()->workspaces()->whereKey($workspace->id)->exists(),
+            $request->user()->canAccessWorkspace($workspace),
             403,
             'Você não faz parte deste workspace.',
         );
 
         $request->user()->forceFill(['current_workspace_id' => $workspace->id])->saveQuietly();
+        $request->user()->unsetRelation('currentWorkspace');
 
         return redirect()->route('dashboard');
     }

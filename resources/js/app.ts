@@ -20,9 +20,17 @@ document.addEventListener('submit', (event) => {
     }
 
     event.preventDefault();
+
     for (const key of Object.keys(sessionStorage)) {
-        if (key.startsWith('chait-draft:') || key.startsWith('chait-draft-contact:') || key.startsWith('chait-navigation:')) sessionStorage.removeItem(key);
+        if (
+            key.startsWith('chait-draft:') ||
+            key.startsWith('chait-draft-contact:') ||
+            key.startsWith('chait-navigation:')
+        ) {
+            sessionStorage.removeItem(key);
+        }
     }
+
     cacheChannel?.postMessage('clear');
     void clearChatCache().finally(() => form.submit());
 });
@@ -44,7 +52,11 @@ window.visualViewport?.addEventListener('resize', updateVisibleViewport);
 window.visualViewport?.addEventListener('scroll', updateVisibleViewport);
 window.addEventListener('resize', updateVisibleViewport);
 
-const appName = import.meta.env.VITE_APP_NAME || 'chAIt';
+let appName =
+    document.querySelector<HTMLMetaElement>('meta[name="application-name"]')
+        ?.content ||
+    import.meta.env.VITE_APP_NAME ||
+    'chAIt';
 const pages = import.meta.glob<{ default: any }>('./pages/**/*.vue');
 
 createInertiaApp({
@@ -82,6 +94,31 @@ createInertiaApp({
         applyAppearance();
         systemTheme.addEventListener('change', applyAppearance);
         router.on('navigate', (event) => {
+            const previousName = appName;
+            appName = String(event.detail.page.props.name || appName);
+            const nameMeta = document.querySelector<HTMLMetaElement>(
+                'meta[name="application-name"]',
+            );
+
+            if (nameMeta) {
+                nameMeta.content = appName;
+            }
+
+            if (
+                previousName !== appName &&
+                document.title.endsWith(` - ${previousName}`)
+            ) {
+                document.title =
+                    document.title.slice(0, -(previousName.length + 3)) +
+                    ` - ${appName}`;
+            }
+
+            const brand = event.detail.page.props.brand as
+                | { favicon_url?: string | null }
+                | undefined;
+            document
+                .querySelector('link[data-tenant-favicon]')
+                ?.setAttribute('href', brand?.favicon_url || 'data:,');
             appearance = String(event.detail.page.props.appearance || 'system');
             applyAppearance();
         });

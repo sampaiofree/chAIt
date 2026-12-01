@@ -78,7 +78,7 @@ class ProcessConnectionOperation implements ShouldQueue
                 }
                 if (($payload['step'] ?? 'create') !== 'connect') {
                     $secret = hash_hmac('sha256', 'uazapi-webhook:'.$connection->id, (string) config('app.key'));
-                    $client->configureWebhook($connection, route('webhooks.uazapi', ['connection' => $connection->id, 'secret' => $secret]));
+                    $client->configureWebhook($connection, rtrim(config('app.url'), '/').route('webhooks.uazapi', ['connection' => $connection->id, 'secret' => $secret], false));
                     $payload['step'] = 'connect';
                     $operation->update(['payload' => $payload]);
                 }

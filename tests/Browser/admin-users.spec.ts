@@ -41,6 +41,9 @@ test('admin user modals, additional workspaces and responsive layout', async ({
     await expect(
         page.getByText('Filial de teste · Proprietário'),
     ).toBeVisible();
+    // Close the result toast before repeatedly targeting the header button;
+    // hovering a toast pauses its dismissal and can cover the button on tablets.
+    await page.getByRole('button', { name: 'Fechar notificação' }).click();
 
     for (const colorScheme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme });

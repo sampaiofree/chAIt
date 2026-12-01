@@ -58,7 +58,7 @@ function switchWorkspace(id: number) {
         <Link
             class="brand-link"
             :href="homeHref"
-            aria-label="chAIt — Início"
+            :aria-label="`${page.props.name} — Início`"
             @click="emit('navigate')"
             ><AppBrand :compact="compact"
         /></Link>
@@ -91,7 +91,11 @@ function switchWorkspace(id: number) {
             <DropdownMenu>
                 <DropdownMenuTrigger
                     class="workspace-trigger"
-                    :aria-label="`Workspace atual: ${workspace?.name ?? ''}. Trocar workspace ou sair da conta`"
+                    :aria-label="
+                        workspace
+                            ? `Workspace atual: ${workspace.name}. Trocar workspace ou sair da conta`
+                            : 'Menu da conta. Sair da conta'
+                    "
                     :disabled="switching"
                 >
                     <span class="user-avatar">
@@ -101,11 +105,15 @@ function switchWorkspace(id: number) {
                             alt=""
                         />
                         <template v-else>{{
-                            workspaceInitial(workspace?.name)
+                            workspaceInitial(
+                                workspace?.name ?? page.props.auth?.user?.name,
+                            )
                         }}</template>
                     </span>
                     <span v-if="!compact" class="workspace-info"
-                        ><strong>{{ workspace?.name }}</strong></span
+                        ><strong>{{
+                            workspace?.name ?? 'Minha conta'
+                        }}</strong></span
                     >
                     <LoaderCircle
                         v-if="switching"

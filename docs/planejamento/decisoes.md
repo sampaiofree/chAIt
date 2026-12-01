@@ -1,9 +1,11 @@
 # Registro de decisões do briefing
 
-> **Atualizado em:** 2026-10-16  
+> **Atualizado em:** 2026-11-25
 > **Regra de trabalho:** discutir uma decisão por vez e registrar apenas o que for explicitamente confirmado.
 
 ## Decisões confirmadas nesta rodada
+
+As decisões **AG-01 a AG-21**, confirmadas em 25/11/2026 para o atendimento a agências com marca própria, estão consolidadas no [briefing e plano de implementação de agências](agencias-white-label.md). Incluem contas independentes por agência e preservam a operação direta do Chait. Recursos adiados e a homologação real permanecem identificados no documento.
 
 | ID   | Decisão                                                                                                                                                                                                                                                                                                         | Data                              | Documento responsável                                                                            |
 | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------ |

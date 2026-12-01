@@ -1,11 +1,40 @@
 <script setup lang="ts">
+import { usePage } from '@inertiajs/vue3';
+import { computed } from 'vue';
 defineProps<{ compact?: boolean }>();
+const page = usePage<any>();
+const brand = computed(
+    () => page.props.brand ?? { name: 'chAIt', is_agency: false },
+);
 </script>
 
 <template>
-    <span class="app-brand" :class="{ compact }" role="img" aria-label="chAIt">
-        <span class="sr-only">chAIt</span>
-        <img v-if="compact" :src="'/brand/symbol.png'" alt="" />
+    <span
+        class="app-brand"
+        :class="{ compact, 'agency-brand': brand.is_agency }"
+        role="img"
+        :aria-label="brand.name"
+    >
+        <span class="sr-only">{{ brand.name }}</span>
+        <template v-if="brand.is_agency">
+            <img
+                v-if="
+                    compact
+                        ? brand.favicon_url || brand.logo_url
+                        : brand.logo_url
+                "
+                :src="
+                    compact
+                        ? brand.favicon_url || brand.logo_url
+                        : brand.logo_url
+                "
+                alt=""
+            />
+            <span v-else class="agency-name" aria-hidden="true">{{
+                compact ? brand.name.charAt(0).toUpperCase() : brand.name
+            }}</span>
+        </template>
+        <img v-else-if="compact" :src="'/brand/symbol.png'" alt="" />
         <template v-else>
             <img :src="'/brand/logo.png'" alt="" />
             <img
@@ -40,6 +69,18 @@ defineProps<{ compact?: boolean }>();
 }
 .app-brand.compact {
     width: 44px;
+}
+.agency-brand img {
+    max-height: 64px;
+    object-fit: contain;
+}
+.agency-name {
+    display: block;
+    line-height: 1.3;
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--foreground);
+    overflow-wrap: anywhere;
 }
 .dark-lettering {
     display: none !important;
