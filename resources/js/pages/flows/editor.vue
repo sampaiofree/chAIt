@@ -15,6 +15,7 @@ import {
     type ConditionCheck,
 } from '@/lib/flowCondition';
 import FlowContentButtonEditor from '@/components/FlowContentButtonEditor.vue';
+import FlowConnectionEdge from '@/components/FlowConnectionEdge.vue';
 import FlowMediaPreview from '@/components/FlowMediaPreview.vue';
 import { useFlowContentReorder } from '@/composables/useFlowContentReorder';
 import type { ContentButton } from '@/lib/flowContentButton';
@@ -370,6 +371,8 @@ watch(
     { flush: 'sync' },
 );
 const selectedEdgeId = ref<string | null>(null);
+// SVG tab order requires the lowercase attribute.
+const edgeOptions = { domAttributes: { tabindex: 0 } };
 const nodes = ref<FlowNodeRecord[]>([]);
 const edges = shallowRef<FlowEdgeRecord[]>([]);
 const viewport = ref<Graph['viewport']>({ x: 0, y: 0, zoom: 1 });
@@ -845,6 +848,8 @@ function hydrate(graph: Graph) {
         },
     }));
     edges.value = graph.edges;
+    if (!edges.value.some((edge) => edge.id === selectedEdgeId.value))
+        selectedEdgeId.value = null;
     viewport.value = { ...graph.viewport };
     serverGraphSnapshot = stableGraph(makeGraph(graph.viewport));
     serverFlowName = flowName.value;
@@ -1558,9 +1563,20 @@ function onPaneClick() {
     selectedEdgeId.value = null;
     menu.value = { open: false, context: null };
 }
-function onCanvasKeydown(event: KeyboardEvent) {
+async function onCanvasKeydown(event: KeyboardEvent) {
     if (event.key !== 'Enter' && event.key !== ' ') return;
     const target = event.target;
+    if (target instanceof SVGElement && target.matches('.vue-flow__edge')) {
+        const id = target.dataset.id;
+        if (!id || editorControlsDisabled.value) return;
+        event.preventDefault();
+        selectEdge(id);
+        await nextTick();
+        target
+            .querySelector<HTMLButtonElement>('.flow-connection-delete')
+            ?.focus();
+        return;
+    }
     if (!(target instanceof HTMLElement) || !target.matches('.vue-flow__node')) return;
     const node = nodes.value.find(({ id }) => id === target.dataset.id);
     if (!node) return;
@@ -1574,14 +1590,18 @@ function onNodeClick(event: { node: FlowNodeRecord }) {
     menu.value = { open: false, context: null };
 }
 function onEdgeClick(event: { edge: Edge }) {
-    selectedEdgeId.value = event.edge.id;
-    selectedId.value = null;
+    selectEdge(event.edge.id);
 }
-function removeSelectedEdge() {
-    if (!selectedEdgeId.value) return;
-    edges.value = edges.value.filter(
-        (edge) => edge.id !== selectedEdgeId.value,
-    );
+function selectEdge(id: string) {
+    selectedEdgeId.value = id;
+    selectedId.value = null;
+    menu.value = { open: false, context: null };
+}
+function removeEdge(id: string | null) {
+    if (editorControlsDisabled.value || id === null) return;
+    const remaining = edges.value.filter((edge) => edge.id !== id);
+    if (remaining.length === edges.value.length) return;
+    edges.value = remaining;
     selectedEdgeId.value = null;
     markDirty();
 }
@@ -3416,6 +3436,7 @@ onBeforeUnmount(() =>
                     v-model:nodes="nodes"
                     v-model:edges="edges"
                     class="canvas-flow"
+                    :default-edge-options="edgeOptions"
                     :is-valid-connection="connectionAllowed"
                     :default-viewport="viewport"
                     :min-zoom="0.1"
@@ -3426,7 +3447,24 @@ onBeforeUnmount(() =>
                     @edge-click="onEdgeClick"
                     @node-drag-stop="markDirty"
                     @move-end="onMoveEnd"
-                    ><template #node-flowNode="{ id, data }"
+                >
+                    <template #edge-default="edge">
+                        <FlowConnectionEdge
+                            :edge="edge"
+                            :selected="selectedEdgeId === edge.id"
+                            :editable="!editorControlsDisabled"
+                            @remove="removeEdge(edge.id)"
+                        />
+                    </template>
+                    <template #edge-smoothstep="edge">
+                        <FlowConnectionEdge
+                            :edge="edge"
+                            :selected="selectedEdgeId === edge.id"
+                            :editable="!editorControlsDisabled"
+                            @remove="removeEdge(edge.id)"
+                        />
+                    </template>
+                    <template #node-flowNode="{ id, data }"
                         ><FlowNode
                             :catalog="catalog"
                             :read-only="editorControlsDisabled"
@@ -3467,10 +3505,10 @@ onBeforeUnmount(() =>
                         Auto-organizar
                     </AppButton>
                     <AppButton
-                        :disabled="!canEdit || aiRunning || assistantBusy"
+                        :disabled="editorControlsDisabled"
                         v-if="selectedEdgeId"
                         variant="secondary"
-                        @click="removeSelectedEdge"
+                        @click="removeEdge(selectedEdgeId)"
                     >
                         Remover conexão
                     </AppButton>

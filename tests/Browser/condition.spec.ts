@@ -1,5 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 async function login(page: Page) {
     await page.route('**/workspaces/*/uazapi/status', (route) =>
@@ -16,27 +17,35 @@ async function login(page: Page) {
 }
 async function fixture(page: Page, complete = false) {
     await login(page);
-    await page.goto('/workspaces/1/flows');
+    const flowsUrl = await page
+        .getByRole('link', { name: 'Fluxos', exact: true })
+        .getAttribute('href');
+    expect(flowsUrl).toMatch(/\/workspaces\/\d+\/flows$/);
+    await page.goto(flowsUrl!);
+    const workspaceUrl = flowsUrl!.replace(/\/flows$/, '');
     const csrf = await page
         .locator('meta[name="csrf-token"]')
         .getAttribute('content');
     const headers = { 'X-CSRF-TOKEN': csrf || '', Accept: 'application/json' };
-    const tagResponse = await page.request.post('/workspaces/1/flow-tags', {
+    const tagResponse = await page.request.post(`${workspaceUrl}/flow-tags`, {
         headers,
         data: { name: 'Cliente VIP' },
     });
     const tag = (await tagResponse.json()).data;
-    const fieldResponse = await page.request.post('/workspaces/1/flow-fields', {
-        headers,
-        data: { name: 'Interesse' },
-    });
+    const fieldResponse = await page.request.post(
+        `${workspaceUrl}/flow-fields`,
+        {
+            headers,
+            data: { name: 'Interesse' },
+        },
+    );
     const field = (await fieldResponse.json()).data;
-    const created = await page.request.post('/workspaces/1/flows', {
+    const created = await page.request.post(flowsUrl!, {
         headers,
         data: { name: 'Condição de teste ' + Date.now() },
     });
     const flow = (await created.json()).data;
-    const endpoint = `/workspaces/1/flows/${flow.id}`;
+    const endpoint = `${flowsUrl}/${flow.id}`;
     const graph = {
         schema_version: 2,
         nodes: [
@@ -49,7 +58,7 @@ async function fixture(page: Page, complete = false) {
             {
                 id: 'condition',
                 type: 'condition',
-                position: { x: 200, y: 220 },
+                position: { x: 200, y: 250 },
                 data: {
                     label: 'Verificar interesse',
                     condition_operator: 'all',
@@ -69,7 +78,7 @@ async function fixture(page: Page, complete = false) {
             {
                 id: 'yes',
                 type: 'content',
-                position: { x: 0, y: 470 },
+                position: { x: 80, y: 580 },
                 data: {
                     label: 'Resposta Sim',
                     items: [{ id: 'yes-text', kind: 'text', text: 'Sim' }],
@@ -78,7 +87,7 @@ async function fixture(page: Page, complete = false) {
             {
                 id: 'no',
                 type: 'content',
-                position: { x: 400, y: 470 },
+                position: { x: 440, y: 580 },
                 data: {
                     label: 'Resposta Não',
                     items: [{ id: 'no-text', kind: 'text', text: 'Não' }],
@@ -110,12 +119,24 @@ async function fixture(page: Page, complete = false) {
         ],
         viewport: { x: 0, y: 0, zoom: 1 },
     };
-    const saved = await page.request.put(endpoint, {
+    const token = randomUUID();
+    const lock = await page.request.post(`${endpoint}/edit-lock`, {
         headers,
+        data: { token },
+    });
+    expect((await lock.json()).data.acquired).toBe(true);
+    const saved = await page.request.put(endpoint, {
+        headers: { ...headers, 'X-Flow-Edit-Token': token },
         data: { name: flow.name, revision: 1, graph },
     });
-    expect(saved.ok()).toBe(true);
+    expect(saved.ok(), (await saved.text()).slice(0, 500)).toBe(true);
+    const released = await page.request.delete(`${endpoint}/edit-lock`, {
+        headers,
+        data: { token },
+    });
+    expect(released.ok()).toBe(true);
     await page.goto(endpoint);
+    await expect(page.getByLabel('Nome do fluxo')).toBeEnabled();
     await page.locator('.vue-flow__node[data-id="condition"]').click();
     await expect(
         page.getByRole('heading', { name: 'Verificações do contato' }),
@@ -200,6 +221,136 @@ test('publication shows the affected condition and inline diagnostics for an emp
     await expect(page.locator('.settings-panel [role="alert"]')).toContainText(
         'Adicione de 1 a 50 verificações',
     );
+});
+
+async function pointOnEdge(edge: Locator, fraction: number) {
+    return edge.locator('.vue-flow__edge-path').evaluate((path, fraction) => {
+        const line = path as SVGPathElement;
+        const pointOnLine = line.getPointAtLength(
+            line.getTotalLength() * fraction,
+        );
+        const { x, y } = pointOnLine.matrixTransform(line.getScreenCTM()!);
+
+        return { x, y };
+    }, fraction);
+}
+
+test('deleting a connection saves only that removal and frees its output', async ({
+    page,
+}) => {
+    const { endpoint } = await fixture(page);
+    const edge = page.locator('.vue-flow__edge[data-id="yes-edge"]');
+    const remove = edge.getByRole('button', { name: 'Excluir conexão' });
+    const point = await pointOnEdge(edge, 0.65);
+
+    await expect(remove).toBeHidden();
+    await page.mouse.move(point.x, point.y);
+    await expect(remove).toBeVisible();
+    await remove.hover();
+    await expect(remove).toBeVisible();
+    await page.mouse.move(0, 0);
+    await expect(remove).toBeHidden();
+
+    await edge.focus();
+    await expect(edge).toBeFocused();
+    await expect(remove).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(remove).toBeFocused();
+
+    await page.mouse.click(800, 400);
+    await expect(remove).toBeHidden();
+    await page.mouse.click(point.x, point.y);
+    await page.mouse.move(0, 0);
+    await expect(remove).toBeVisible();
+    const saved = page.waitForResponse(
+        (response) =>
+            response.url().endsWith(`${endpoint}/editor-state`) &&
+            response.request().method() === 'PUT' &&
+            response.ok(),
+    );
+    await remove.click();
+    await expect(edge).toHaveCount(0);
+    await saved;
+
+    await page.reload();
+    await expect(page.getByLabel('Nome do fluxo')).toBeEnabled();
+    await expect(edge).toHaveCount(0);
+    await expect(page.locator('.vue-flow__edge')).toHaveCount(2);
+    await expect(
+        page.locator('.vue-flow__edge[data-id="no-edge"]'),
+    ).toBeVisible();
+    await expect(page.locator('.vue-flow__node')).toHaveCount(4);
+
+    const output = page.locator(
+        '[data-nodeid="condition"][data-handleid="yes"]',
+    );
+    const input = page.locator('[data-nodeid="yes"][data-handleid="input"]');
+    await output.dragTo(input);
+    await expect(page.locator('.vue-flow__edge')).toHaveCount(3);
+});
+
+test('connection deletion is disabled when another tab holds the edit lock or the assistant runs', async ({
+    page,
+    context,
+}) => {
+    const { endpoint } = await fixture(page);
+    const readOnly = await context.newPage();
+    await readOnly.goto(endpoint);
+    await expect(readOnly.getByText(/está editando/)).toBeVisible();
+    const readOnlyEdge = readOnly.locator(
+        '.vue-flow__edge[data-id="yes-edge"]',
+    );
+    const readOnlyPoint = await pointOnEdge(readOnlyEdge, 0.5);
+    await readOnly.mouse.click(readOnlyPoint.x, readOnlyPoint.y);
+    await expect(
+        readOnly.getByRole('button', { name: 'Remover conexão' }),
+    ).toBeDisabled();
+    await expect(readOnlyEdge.locator('.flow-connection-delete')).toHaveCount(
+        0,
+    );
+    await readOnly.close();
+
+    await page.route(`**${endpoint}/assistant`, async (route) => {
+        const response = await route.fetch();
+        const body = await response.json();
+        body.data.run = {
+            id: 1,
+            status: 'running',
+            purpose: 'building',
+            error: null,
+        };
+        await route.fulfill({ response, json: body });
+    });
+    await page.reload();
+    await expect(
+        page.getByRole('button', { name: 'Assistente IA', exact: true }),
+    ).toBeEnabled();
+    await expect(page.getByLabel('Nome do fluxo')).toBeDisabled();
+    const edge = page.locator('.vue-flow__edge[data-id="yes-edge"]');
+    const point = await pointOnEdge(edge, 0.5);
+    await page.mouse.click(point.x, point.y);
+    await expect(
+        page.getByRole('button', { name: 'Remover conexão' }),
+    ).toBeDisabled();
+    await expect(edge.locator('.flow-connection-delete')).toHaveCount(0);
+});
+
+test.describe('touch canvas', () => {
+    test.use({ hasTouch: true });
+
+    test('a tap selects the connection and a second tap on the icon deletes it', async ({
+        page,
+    }) => {
+        await fixture(page);
+        const edge = page.locator('.vue-flow__edge[data-id="yes-edge"]');
+        const point = await pointOnEdge(edge, 0.5);
+        const remove = edge.getByRole('button', { name: 'Excluir conexão' });
+        await expect(remove).toBeHidden();
+        await page.touchscreen.tap(point.x, point.y);
+        await expect(remove).toBeVisible();
+        await remove.tap();
+        await expect(edge).toHaveCount(0);
+    });
 });
 
 test('condition cards remain usable with keyboard in both themes and responsive widths', async ({
