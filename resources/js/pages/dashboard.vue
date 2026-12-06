@@ -13,6 +13,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Head, Link, usePage } from '@inertiajs/vue3';
 import { Button } from '@/components/ui/button';
 import { useVoiceRecorder } from '@/composables/useVoiceRecorder';
+import { useAppNotifications } from '@/composables/useAppNotifications';
 import { useNavigation } from '@/composables/useNavigation';
 import ContactSequence from '@/components/ContactSequence.vue';
 import AppDialog from '@/components/AppDialog.vue';
@@ -26,6 +27,7 @@ import {
     DialogFooter,
     DialogHeader,
     DialogTitle,
+    DialogTrigger,
 } from '@/components/ui/dialog';
 import {
     ArrowLeft,
@@ -42,6 +44,7 @@ import {
     CircleOff,
     MessagesSquare,
     Phone,
+    Workflow,
 } from '@lucide/vue';
 import { Mic } from '@lucide/vue';
 import { useAppDialog } from '@/composables/useAppDialog';
@@ -124,6 +127,7 @@ type Message = {
 };
 const page = usePage<any>();
 const { dialog, alert, confirm, finish } = useAppDialog();
+const { notify } = useAppNotifications();
 const workspace = computed(() => page.props.workspace);
 const displayNow = ref(new Date());
 let dateLabelTimer: number | undefined;
@@ -1688,6 +1692,83 @@ const {
 const composerBlocked = computed(
     () => busy.value || voiceActive.value || !canRecord.value,
 );
+const flowPickerOpen = ref(false);
+const flowOptions = ref<{ id: number; name: string }[]>([]);
+const loadingFlows = ref(false);
+const startingFlow = ref(false);
+const flowError = ref('');
+const flowBlockReason = computed(() => {
+    const reasons = selected.value?.automation?.pause_reasons;
+    if (reasons?.includes('human')) {
+        return 'Finalize o atendimento humano antes de executar um fluxo.';
+    }
+    if (reasons?.includes('manual')) {
+        return 'Retome a automação antes de executar um fluxo.';
+    }
+    return '';
+});
+watch([recordingContext, canCompose], () => {
+    flowPickerOpen.value = false;
+});
+watch(flowPickerOpen, async (open, _, onCleanup) => {
+    if (!open || !selected.value) return;
+    const request = new AbortController();
+    onCleanup(() => request.abort());
+    flowOptions.value = [];
+    flowError.value = '';
+    loadingFlows.value = true;
+    try {
+        const result = await api(
+            `${root()}/conversations/${selected.value.id}/flows`,
+            { signal: request.signal },
+        );
+        if (!request.signal.aborted) flowOptions.value = result.data;
+    } catch (error) {
+        if (!request.signal.aborted) {
+            flowError.value = (error as Error).message;
+        }
+    } finally {
+        if (!request.signal.aborted) loadingFlows.value = false;
+    }
+});
+async function startConversationFlow(flowId: number) {
+    if (
+        !selected.value ||
+        composerBlocked.value ||
+        flowBlockReason.value ||
+        startingFlow.value
+    ) {
+        return;
+    }
+    const context = recordingContext.value;
+    startingFlow.value = true;
+    flowError.value = '';
+    try {
+        const result = await api(
+            `${root()}/conversations/${selected.value.id}/flows`,
+            { method: 'POST', body: JSON.stringify({ flow_id: flowId }) },
+        );
+        if (recordingContext.value === context) {
+            flowPickerOpen.value = false;
+            notify(
+                result.data.already_running
+                    ? 'Este fluxo já está em execução.'
+                    : 'Fluxo iniciado.',
+                { variant: 'success' },
+            );
+            void loadThreads();
+        }
+    } catch (error) {
+        const failure = error as Error & { errors?: { flow_id?: string[] } };
+        if (recordingContext.value === context) {
+            const message = failure.errors?.flow_id?.[0] || failure.message;
+            if (flowPickerOpen.value) flowError.value = message;
+            else notify(message, { variant: 'error' });
+        }
+    } finally {
+        startingFlow.value = false;
+    }
+}
 watch(
     () => workspace.value.id,
     () => {
@@ -2352,6 +2433,84 @@ onUnmounted(() => {
                                     accept="image/*,video/mp4,video/quicktime,.pdf,.doc,.docx"
                                     @change="sendFile"
                             /></label>
+                            <Dialog
+                                v-if="canCompose"
+                                v-model:open="flowPickerOpen"
+                            >
+                                <DialogTrigger as-child>
+                                    <button
+                                        type="button"
+                                        class="flow-button"
+                                        :disabled="composerBlocked || startingFlow"
+                                        aria-label="Executar fluxo"
+                                        title="Executar fluxo"
+                                    >
+                                        <Workflow
+                                            :size="18"
+                                            aria-hidden="true"
+                                        />
+                                    </button>
+                                </DialogTrigger>
+                                <DialogContent
+                                    class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-sm"
+                                >
+                                    <DialogHeader class="pr-10 text-left">
+                                        <DialogTitle>Executar fluxo</DialogTitle>
+                                        <DialogDescription>
+                                            Escolha o fluxo para este contato.
+                                            A seleção inicia a execução.
+                                        </DialogDescription>
+                                    </DialogHeader>
+                                    <AppLoading
+                                        v-if="startingFlow"
+                                        label="Iniciando fluxo…"
+                                    />
+                                    <p
+                                        v-if="flowBlockReason"
+                                        class="text-sm text-muted-foreground"
+                                        role="status"
+                                    >
+                                        {{ flowBlockReason }}
+                                    </p>
+                                    <template v-else>
+                                        <p
+                                            v-if="flowError"
+                                            class="text-sm text-destructive"
+                                            role="alert"
+                                        >
+                                            {{ flowError }}
+                                        </p>
+                                        <AppLoading
+                                            v-if="loadingFlows"
+                                            label="Carregando fluxos…"
+                                        />
+                                        <ul
+                                            v-else-if="flowOptions.length"
+                                            class="grid gap-2"
+                                        >
+                                            <li
+                                                v-for="flow in flowOptions"
+                                                :key="flow.id"
+                                            >
+                                                <AppButton
+                                                    variant="secondary"
+                                                    class="h-auto min-h-11 w-full justify-start text-left wrap-anywhere whitespace-normal"
+                                                    :disabled="composerBlocked || startingFlow"
+                                                    @click="startConversationFlow(flow.id)"
+                                                >
+                                                    {{ flow.name }}
+                                                </AppButton>
+                                            </li>
+                                        </ul>
+                                        <p
+                                            v-else-if="!flowError"
+                                            class="text-sm text-muted-foreground"
+                                        >
+                                            Nenhum fluxo ativo e publicado.
+                                        </p>
+                                    </template>
+                                </DialogContent>
+                            </Dialog>
                             <Textarea
                                 v-model="draft"
                                 rows="1"
@@ -3433,6 +3592,7 @@ onUnmounted(() => {
     outline-offset: 1px;
 }
 .attach,
+.flow-button,
 .voice-button,
 .send {
     position: relative;
@@ -4141,6 +4301,7 @@ onUnmounted(() => {
         display: inline-flex;
     }
     .attach,
+    .flow-button,
     .voice-button,
     .send {
         min-width: 44px;

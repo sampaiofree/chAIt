@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { templateDisplay, type ContactTemplate } from '@/lib/contactTemplate';
+import FlowMediaPreview from '@/components/FlowMediaPreview.vue';
 import {
     ArrowUpRight,
     Box,
@@ -15,10 +16,6 @@ import {
     MessageSquare,
     MousePointer2,
     Clock3,
-    Image as ImageIcon,
-    Video,
-    Mic,
-    FileText,
 } from '@lucide/vue';
 import { Handle, Position, useVueFlow } from '@vue-flow/core';
 import {
@@ -37,12 +34,14 @@ type PreviewItem = {
     button?: ContentButton;
     text?: ContactTemplate;
     original_name?: string;
+    asset_id?: number;
     media_type?: string;
     caption?: ContactTemplate;
     seconds?: number;
 };
 const props = defineProps<{
     catalog: FlowCatalog;
+    mediaPreviewBaseUrl: string;
     selected?: boolean;
     readOnly?: boolean;
     id: string;
@@ -87,10 +86,7 @@ const blockTypes: Record<string, { label: string; icon: typeof Box }> = {
     menu: { label: 'Menu', icon: List },
 };
 const blockType = computed(() => blockTypes[props.data.nodeType] ?? { label: 'Bloco', icon: Box });
-const previewItems = computed(() => (props.data.items ?? []).slice(0, 2));
-const remaining = computed(() =>
-    Math.max(0, (props.data.items?.length ?? 0) - 2),
-);
+const previewItems = computed(() => props.data.items ?? []);
 function duration(seconds: number) {
     for (const [unit, singular, plural] of [
         [86400, 'dia', 'dias'],
@@ -165,22 +161,6 @@ const summary = computed(() => {
             return 'Configure as ações deste bloco.';
     }
 });
-function mediaLabel(item: PreviewItem) {
-    return (
-        {
-            image: 'Imagem',
-            video: 'Vídeo',
-            audio: 'Áudio',
-            document: 'Documento',
-        }[item.media_type ?? ''] ?? 'Arquivo'
-    );
-}
-function mediaIcon(item: PreviewItem) {
-    return (
-        { image: ImageIcon, video: Video, audio: Mic }[item.media_type ?? ''] ??
-        FileText
-    );
-}
 const {
     updateNodeInternals,
     edges: canvasEdges,
@@ -238,11 +218,12 @@ const exits = computed(() => [
                 Adicione uma mensagem ou arquivo
             </p>
             <div
-                v-for="item in previewItems"
+                v-for="(item, index) in previewItems"
                 :key="item.id"
                 class="preview-item"
                 :data-kind="item.kind"
             >
+                <span class="preview-position">Item {{ index + 1 }}</span>
                 <template v-if="item.kind === 'text'"
                     ><span class="preview-label"
                         ><MessageSquare :size="12" />Mensagem</span
@@ -305,17 +286,13 @@ const exits = computed(() => [
                         }}
                     </p>
                 </template>
-                <template v-else
-                    ><span class="preview-label"
-                        ><component :is="mediaIcon(item)" :size="12" />{{
-                            mediaLabel(item)
-                        }}</span
-                    >
-                    <p class="action-preview">
-                        <span class="preview-text">{{
-                            item.original_name || 'Selecione um arquivo'
-                        }}</span>
-                    </p>
+                <template v-else>
+                    <FlowMediaPreview
+                        :asset-id="item.asset_id"
+                        :media-type="item.media_type"
+                        :original-name="item.original_name"
+                        :preview-base-url="mediaPreviewBaseUrl"
+                    />
                     <p
                         v-if="
                             templateDisplay(
@@ -335,30 +312,6 @@ const exits = computed(() => [
                     </p></template
                 >
             </div>
-            <p
-                v-if="
-                    data.items?.slice(2).some((item) => item.kind === 'button')
-                "
-                class="preview-label"
-            >
-                <MousePointer2 :size="12" />Inclui Botão ·
-                {{
-                    data.items?.find((item) => item.kind === 'button')?.button
-                        ?.label
-                        ? templateDisplay(
-                              data.items?.find((item) => item.kind === 'button')
-                                  ?.button?.label,
-                              catalog.contact_fields,
-                          )
-                        : 'Configure o botão'
-                }}
-            </p>
-            <small v-if="remaining" class="remaining-items"
-                >+ {{ remaining }}
-                {{
-                    remaining === 1 ? 'item na sequência' : 'itens na sequência'
-                }}</small
-            >
         </div>
         <div v-else-if="data.nodeType === 'menu'" class="node-preview">
             <small class="preview-label">{{
@@ -578,6 +531,12 @@ const exits = computed(() => [
 .node-preview {
     display: grid;
     gap: 10px;
+}
+.preview-position {
+    display: block;
+    margin-bottom: 4px;
+    color: var(--muted-foreground);
+    font-size: 10px;
 }
 .preview-label {
     display: flex;

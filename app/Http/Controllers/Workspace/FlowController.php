@@ -25,6 +25,7 @@ use App\Services\Flows\FlowRuntime;
 use App\Services\Sequences\SequenceDefinitionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response as HttpResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -379,6 +380,30 @@ class FlowController extends Controller
         }
 
         return response()->json(['data' => ['is_active' => false]]);
+    }
+
+    public function previewAsset(Request $request, Workspace $workspace, int $flow, int $asset): HttpResponse
+    {
+        $this->ensureCanManage($request, $workspace);
+        $workspace->flows()->findOrFail($flow);
+        $asset = FlowAsset::where('workspace_id', $workspace->id)->where('flow_id', $flow)->findOrFail($asset);
+        abort_unless(FlowMedia::type($asset->mime_type) === 'image', 404);
+
+        try {
+            $contents = app(FlowMedia::class)->contents($asset);
+        } catch (\RuntimeException) {
+            abort(404);
+        }
+
+        $response = response($contents, 200, [
+            'Content-Type' => $asset->mime_type,
+            'Content-Disposition' => 'inline',
+            'Cache-Control' => 'private, no-cache',
+            'X-Content-Type-Options' => 'nosniff',
+        ])->setEtag(hash('sha256', $contents));
+        $response->isNotModified($request);
+
+        return $response;
     }
 
     public function upload(Request $request, Workspace $workspace, int $flowId): JsonResponse

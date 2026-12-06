@@ -2,6 +2,8 @@
 
 O fluxo possui um único conteúdo visível e os estados **ativo** e **inativo**. Um fluxo novo é inativo. Enquanto ativo, seu editor é somente para consulta; para alterá-lo ou usar o Assistente IA, é preciso inativá-lo.
 
+O card de Conteúdo mostra todos os itens na ordem de envio. Imagens têm miniaturas no card e no painel; vídeos, documentos e áudios têm ícones e nome de arquivo. As imagens são consultadas por uma rota autenticada, limitada ao workspace e ao fluxo, sem tornar o armazenamento público. No painel, a sequência pode ser alterada pelas alças de arraste (mouse/toque) ou pelas setas. Soltar confirma a nova ordem e aciona o salvamento automático; Escape ou cancelamento do gesto preserva a ordem anterior. Os IDs e o conteúdo dos itens são preservados, e os bloqueios de edição também se aplicam à reordenação.
+
 No fluxo inativo, o editor salva alterações automaticamente após uma pausa de 500 ms. Uma gravação pendente precisa terminar antes da ativação. O indicador informa quando há falha, e a tela mantém as alterações locais enquanto tenta novamente. O servidor valida a estrutura durante a gravação; a ativação valida também o conteúdo e as referências necessárias à execução.
 
 O botão **Auto-organizar**, ao lado de **Adicionar bloco**, distribui todos os blocos de cima para baixo conforme suas conexões, com espaço entre ramos e grupos desconectados ao lado do fluxo principal. A organização considera as dimensões reais dos blocos, enquadra o resultado e salva as posições automaticamente, preservando conteúdo e conexões. A ação segue os bloqueios de edição e fica indisponível enquanto os blocos carregam ou há menos de dois blocos.

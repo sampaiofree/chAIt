@@ -6,6 +6,7 @@ use App\Enums\WorkspaceRole;
 use App\Http\Controllers\Chat\ChatController;
 use App\Http\Controllers\Concerns\EnsuresWorkspaceAccess;
 use App\Http\Controllers\Controller;
+use App\Models\AutomationContext;
 use App\Models\FlowExecution;
 use App\Models\Note;
 use App\Models\Thread;
@@ -19,6 +20,7 @@ use App\Services\Chat\InboundEvents;
 use App\Services\Contacts\ContactReset;
 use App\Services\Flows\FlowAutomationControl;
 use App\Services\Flows\FlowExecutionManager;
+use App\Services\Flows\FlowRuntime;
 use App\Services\Uazapi\UazapiClient;
 use App\Services\Uazapi\UazapiDeferredException;
 use App\Services\Uazapi\UazapiRejectedException;
@@ -459,6 +461,56 @@ class UazapiChatController extends Controller
         return response()->json(['data' => $this->serialize($thread->fresh(['contact', 'assignedTo']), false)]);
     }
 
+    public function availableFlows(Request $request, Workspace $workspace, Thread $thread): JsonResponse
+    {
+        $this->authorizeFlowExecution($request, $workspace, $thread);
+
+        return response()->json(['data' => $workspace->flows()->where('is_active', true)
+            ->whereNotNull('published_version_id')->orderBy('name')->orderBy('id')->get(['id', 'name'])]);
+    }
+
+    public function startFlow(Request $request, Workspace $workspace, Thread $thread, FlowExecutionManager $executions, FlowRuntime $runtime, AuditLogService $audit): JsonResponse
+    {
+        $this->authorizeFlowExecution($request, $workspace, $thread);
+        $data = $request->validate(['flow_id' => ['required', 'integer']]);
+        abort_unless($thread->uazapi_connection_id, 409, 'WhatsApp desconectado.');
+
+        return $executions->locked($workspace->id, $thread->uazapi_connection_id, $thread->contact_id, function (AutomationContext $context) use ($request, $workspace, $thread, $data, $executions, $runtime, $audit): JsonResponse {
+            $thread->refresh();
+            $this->authorizeFlowExecution($request, $workspace, $thread);
+            $connection = $thread->uazapiConnection;
+            abort_unless($connection?->id === $context->uazapi_connection_id && $connection->status === 'connected' && $connection->instance_token, 409, 'WhatsApp desconectado.');
+
+            $blockers = $executions->blockers($context);
+            abort_if(in_array('human', $blockers, true), 409, 'Finalize o atendimento humano antes de executar um fluxo.');
+            abort_if(array_diff($blockers, ['flow']) !== [], 409, 'Retome a automação antes de executar um fluxo.');
+
+            $flow = $workspace->flows()->whereKey($data['flow_id'])->where('is_active', true)->lockForUpdate()->first();
+            $version = $flow?->versions()->whereKey($flow->published_version_id)->first();
+            if (! $version) {
+                throw ValidationException::withMessages(['flow_id' => 'Selecione um fluxo ativo e publicado deste workspace.']);
+            }
+
+            $current = $context->active_execution_id ? FlowExecution::findOrFail($context->active_execution_id) : null;
+            if ($current && $current->flow_id === $flow->id && $current->thread_id === $thread->id) {
+                return response()->json(['data' => $current->only(['id', 'status']) + ['already_running' => true]]);
+            }
+            if ($current) {
+                $runtime->finish($current, 'interrupted', 'Substituído por fluxo executado manualmente.', 'manual_flow');
+            }
+            $execution = $executions->start($version, $thread->contact_id, $thread->id, $connection, 'manual');
+            abort_unless($execution, 409, 'O fluxo está indisponível para esta conversa.');
+
+            $audit->record($workspace, 'conversation.flow_started', $request->user(), $thread, null, [
+                'flow_id' => $flow->id,
+                'execution_id' => $execution->id,
+                'replaced_execution_id' => $current?->id,
+            ]);
+
+            return response()->json(['data' => $execution->only(['id', 'status']) + ['already_running' => false]], 201);
+        });
+    }
+
     public function send(Request $request, Workspace $workspace, Thread $thread, UazapiClient $uazapi, AuditLogService $audit, VoiceAudioConverter $voiceConverter): JsonResponse
     {
         if (config('chat.enabled') && ! $request->attributes->get('chat_operation_direct')) {
@@ -742,6 +794,13 @@ class UazapiChatController extends Controller
         $request->user()->unsetRelation('memberships');
         $membership = $request->user()->membershipFor($workspace);
         abort_unless($membership->canSeeThread($thread) && $membership->canSeeOwnThreads(), 403);
+    }
+
+    private function authorizeFlowExecution(Request $request, Workspace $workspace, Thread $thread): void
+    {
+        $this->authorizeThread($request, $workspace, $thread);
+        abort_unless($request->user()->membershipFor($workspace)->canSeeOwnThreads(), 403);
+        abort_if($thread->assigned_to_user_id && $thread->assigned_to_user_id !== $request->user()->id, 409, 'Esta conversa já tem responsável.');
     }
 
     private function mayActOnThread(Request $request, Thread $thread): void

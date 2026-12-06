@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
-async function createAiFlow(page: Page, name: string, includeWait = false) {
+async function createAiFlow(page: Page, name: string, includeWait = false, waitSeconds = 86400) {
     await page.goto('/login');
     await page.getByLabel('E-mail', { exact: true }).fill('admin@example.test');
     await page.getByLabel('Senha', { exact: true }).fill('password');
@@ -52,14 +52,16 @@ async function createAiFlow(page: Page, name: string, includeWait = false) {
             ],
         },
     });
+
     if (includeWait) {
         graph.nodes.push({
             id: 'wait',
             type: 'wait_reply',
             position: { x: 250, y: 480 },
-            data: { label: 'Aguardar Resposta', timeout_seconds: 86400 },
+            data: { label: 'Aguardar Resposta', timeout_seconds: waitSeconds },
         });
     }
+
     graph.edges.push({
         id: 'enter',
         source: graph.nodes[0].id,
@@ -87,6 +89,95 @@ function aiNode(page: Page) {
         .locator('.vue-flow__node')
         .filter({ hasText: 'Conversa de teste' });
 }
+
+async function waitReplySeconds(page: Page, endpoint: string) {
+    const { data } = await (await page.request.get(`${endpoint}/assistant`)).json();
+
+    return data.flow.graph.nodes.find((node: { id: string }) => node.id === 'wait')
+        .data.timeout_seconds;
+}
+
+for (const width of [1440, 390]) {
+    test(`wait reply duration units preserve seconds and persist at ${width}px`, async ({ page }, testInfo) => {
+        await page.setViewportSize({ width, height: 900 });
+        const endpoint = await createAiFlow(page, `Prazo de resposta ${width}`, true);
+        const node = page.locator('.flow-node.node-wait_reply');
+        await node.click();
+        const amount = page.getByLabel('Prazo para resposta', { exact: true });
+        const unit = page.getByLabel('Unidade do prazo para resposta');
+
+        await expect(amount).toHaveValue('24');
+        await expect(unit).toHaveValue('3600');
+        await unit.selectOption('60');
+        await expect(amount).toHaveValue('1440');
+        await unit.selectOption('1');
+        await expect(amount).toHaveValue('86400');
+        expect(await waitReplySeconds(page, endpoint)).toBe(86400);
+
+        for (const [selectedUnit, value, seconds] of [
+            ['1', '125', 125],
+            ['60', '1,5', 90],
+            ['3600', '1.5', 5400],
+        ] as const) {
+            await unit.selectOption(selectedUnit);
+            await amount.fill(value);
+            await expect(amount).toHaveAttribute('aria-invalid', 'false');
+            await expect.poll(() => waitReplySeconds(page, endpoint)).toBe(seconds);
+        }
+
+        await page.reload();
+        await expect(page.getByLabel('Nome do fluxo')).toBeEnabled();
+        await node.click();
+        await expect(unit).toHaveValue('60');
+        await expect(amount).toHaveValue('90');
+        await expect(node).toContainText('Prazo: 90 minutos.');
+        await expect(page.getByLabel('Intervalo para agrupar mensagens (segundos)')).toHaveValue('5');
+
+        const fields = page.locator('.duration-fields').filter({ has: amount });
+        expect(await fields.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+        await page.screenshot({ path: testInfo.outputPath(`wait-reply-${width}.png`), animations: 'disabled' });
+    });
+}
+
+test('wait reply duration validates limits without saving invalid values', async ({ page }) => {
+    const endpoint = await createAiFlow(page, 'Limites do prazo', true, 125);
+    const node = page.locator('.flow-node.node-wait_reply');
+    await node.click();
+    const amount = page.getByLabel('Prazo para resposta', { exact: true });
+    const unit = page.getByLabel('Unidade do prazo para resposta');
+    await expect(unit).toHaveValue('1');
+    await expect(amount).toHaveValue('125');
+    await unit.selectOption('60');
+    await expect(amount).toHaveValue('2,08333333');
+    await unit.selectOption('1');
+    await expect(amount).toHaveValue('125');
+
+    for (const value of ['', 'abc', '-1', '59', '604801']) {
+        await amount.fill(value);
+        await expect(amount).toHaveAttribute('aria-invalid', 'true');
+        await expect(page.getByRole('alert').filter({ hasText: 'Informe um prazo entre 1 minuto e 7 dias.' })).toBeVisible();
+    }
+
+    expect(await waitReplySeconds(page, endpoint)).toBe(125);
+
+    for (const [selectedUnit, value, seconds] of [
+        ['1', '60', 60],
+        ['3600', '168', 604800],
+        ['60', '2,025', 122],
+    ] as const) {
+        await unit.selectOption(selectedUnit);
+        await amount.fill(value);
+        await expect(amount).toHaveAttribute('aria-invalid', 'false');
+        await expect.poll(() => waitReplySeconds(page, endpoint)).toBe(seconds);
+    }
+
+    await page.getByRole('button', { name: 'Fechar painel' }).click();
+    await aiNode(page).click();
+    await page.getByRole('button', { name: 'Fechar painel' }).click();
+    await node.click();
+    await expect(unit).toHaveValue('1');
+    await expect(amount).toHaveValue('122');
+});
 
 test('AI outputs can be edited and removed while Continue stays fixed', async ({
     page,
@@ -182,11 +273,13 @@ for (const width of [1440, 1024, 768, 390, 320]) {
         await page.getByRole('button', { name: 'Voltar ao painel' }).click();
         await expect(history).toBeChecked();
         await expect(page.getByRole('button', { name: 'Expandir configuração' })).toBeFocused();
+
         for (const theme of ['light', 'dark']) {
             await page.emulateMedia({ colorScheme: theme === 'dark' ? 'dark' : 'light' });
             await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
             await page.screenshot({ path: testInfo.outputPath(`ai-panel-${width}-${theme}.png`), animations: 'disabled' });
         }
+
         await page.getByRole('button', { name: 'Fechar painel' }).click();
         await expect(panel).toBeHidden();
         await expect.poll(() => viewport.evaluate((element) => getComputedStyle(element).transform)).toBe(position);
@@ -195,7 +288,7 @@ for (const width of [1440, 1024, 768, 390, 320]) {
 
 test('message grouping settings persist in the AI and wait reply blocks', async ({ page }) => {
     await createAiFlow(page, 'Intervalo de agrupamento', true);
-    const interval = page.getByLabel('Intervalo para agrupar mensagens (segundos)');
+    const interval = page.getByRole('spinbutton', { name: /^Intervalo para agrupar mensagens \(segundos\)/ });
     const settings = page.getByRole('tab', { name: 'Configurações', exact: true });
 
     await aiNode(page).click();
@@ -261,9 +354,11 @@ test('resource titles and inactivity survive autosave', async ({ page }) => {
     await page.getByRole('button', { name: 'Autorizar campo' }).click();
     await page.getByRole('combobox', { name: 'Campo autorizado 1' }).selectOption({ label: 'Curso IA' });
     const resource = page.locator('details.ai-resource').filter({ hasText: 'Curso IA' });
+
     if (!(await resource.evaluate((el) => (el as HTMLDetailsElement).open))) {
         await resource.locator('summary').click();
     }
+
     await resource.getByLabel('Título interno (opcional)').fill('Interesse no curso');
     await page.getByRole('tab', { name: 'Configurações', exact: true }).click();
     const unit = page.getByLabel('Unidade de inatividade');
@@ -279,6 +374,7 @@ test('resource titles and inactivity survive autosave', async ({ page }) => {
     await expect.poll(async () => {
         const { data } = await (await page.request.get(`${endpoint}/assistant`)).json();
         const ai = data.flow.graph.nodes.find((node: { id: string }) => node.id === 'ai').data;
+
         return [ai.ai_inactivity_seconds, ai.ai_fields?.[0]?.title];
     }).toEqual([301, 'Interesse no curso']);
 });

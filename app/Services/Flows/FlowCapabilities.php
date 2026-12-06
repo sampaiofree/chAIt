@@ -144,10 +144,10 @@ class FlowCapabilities
         $usage = [
             'start' => 'Início único existente. A IA pode mover, mas não criar, remover ou reconfigurar. Não aceita entrada.',
             'content' => 'Executa textos, mídias, atrasos e no máximo um elemento Botão na ordem dos itens. Botão contém sua mensagem e uma ação URL, Resposta ou Copiar; nunca espera cliques e mantém somente next. Resposta entra como mensagem recebida, com o rótulo enviado. Use Menu para caminhos por escolha. Enviar uma pergunta não espera nem coleta resposta; conecte Aguardar Resposta para coletar. Mídias exigem seleção manual.',
-            'wait_reply' => 'Agrupa textos recebidos e grava no campo personalizado do contato. A janela padrão é de 5 segundos, configurável de 1 a 90. Exige campo e prazo para publicar. Não interpreta intenção nem valida opções; use Condição após a coleta.',
+            'wait_reply' => 'Agrupa textos recebidos e grava no campo personalizado do contato. A janela padrão é de 5 segundos, configurável de 1 a 90. Exige campo e prazo para ativar. Não interpreta intenção nem valida opções; use Condição após a coleta.',
             'condition' => 'Consulta etiquetas e campos de texto, sem coletar, enviar ou alterar dados. Combina checks com all/any. Para identificar opção não reconhecida, teste todas as alternativas antes do último Não.',
             'operations' => 'Executa ações em ordem. Abrir atendimento humano ou pausar encerra a execução e deve ser a última ação, sem continuação automática. Recursos de membros e sequências exigem seleção manual.',
-            'jump_flow' => 'Transfere para outro fluxo publicado e ativo do workspace, sem retorno nem saída. Destino exige seleção manual; não usar para criar ciclos.',
+            'jump_flow' => 'Transfere para outro fluxo ativo do workspace, sem retorno nem saída. Destino exige seleção manual; não usar para criar ciclos.',
             'ai' => 'Conversa com o contato durante a execução; é diferente do assistente construtor. Configure prompt, modelo, inatividade, saídas personalizadas e recursos autorizados. Atendimento humano exige conexão a Operações. Não inserir quando o usuário pedir sem IA.',
             'menu' => 'Apresenta opções e espera seleção. Numérico aceita somente o número anunciado; Botões/Lista exigem seleção interativa. Respostas inválidas são tratadas internamente até o limite, sem ciclo no grafo. Não grava automaticamente a escolha em campo.',
         ];
@@ -161,7 +161,7 @@ class FlowCapabilities
         ];
         $graphRules = [
             'Proibidos ciclos, auto-conexões e retornos a blocos anteriores, mesmo quando o caminho contém espera por resposta.',
-            'Reutilize o único Start existente; ele não aceita entrada. Use somente saídas reais do catálogo ou opções dinâmicas do Menu e entrada input.',
+            'Reutilize o único Start existente; ele não aceita entrada. Use somente saídas reais do catálogo, opções dinâmicas do Menu (option:{id}) ou saídas personalizadas da IA (ai_exit:{id}) e entrada input.',
             'Cada saída aceita no máximo uma conexão. Caminhos podem convergir em um mesmo bloco se não formarem ciclo.',
             'Saída sem conexão encerra o ramo. Declare esse encerramento no plano; blocos sem caminho desde o Start não executam.',
             'Planeje os destinos de Sim e Não, Respondeu e Não respondeu, opções de Menu e Continuar, ou declare o encerramento intencional.',

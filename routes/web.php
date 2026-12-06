@@ -187,6 +187,7 @@ Route::middleware(['auth', 'verified', RequireConnectedChat::class])->group(func
     Route::delete('workspaces/{workspace}/flows/{flow}/edit-lock', [FlowController::class, 'releaseEditLock'])->name('workspaces.flows.edit-lock.release');
     Route::post('workspaces/{workspace}/flows/{flow}/deactivate', [FlowController::class, 'deactivate'])->name('workspaces.flows.deactivate');
     Route::post('workspaces/{workspace}/flows/{flow}/assets', [FlowController::class, 'upload'])->name('workspaces.flows.assets');
+    Route::get('workspaces/{workspace}/flows/{flow}/assets/{asset}/preview', [FlowController::class, 'previewAsset'])->name('workspaces.flows.assets.preview');
     Route::post('workspaces/{workspace}/flow-fields', [FlowController::class, 'storeField'])->name('workspaces.flow-fields.store');
     Route::post('workspaces/{workspace}/flow-tags', [FlowController::class, 'storeTag'])->name('workspaces.flow-tags.store');
     Route::get('workspaces/{workspace}/flow-triggers', [FlowController::class, 'triggers'])->name('workspaces.flow-triggers.index');
@@ -204,6 +205,8 @@ Route::middleware(['auth', 'verified', RequireConnectedChat::class])->group(func
     Route::post('workspaces/{workspace}/conversations/{thread}/finish', [UazapiChatController::class, 'finish'])->name('workspaces.conversations.finish');
     Route::post('workspaces/{workspace}/conversations/{thread}/automations/pause', [UazapiChatController::class, 'pauseAutomations'])->name('workspaces.conversations.automations.pause');
     Route::post('workspaces/{workspace}/conversations/{thread}/automations/resume', [UazapiChatController::class, 'resumeAutomations'])->name('workspaces.conversations.automations.resume');
+    Route::get('workspaces/{workspace}/conversations/{thread}/flows', [UazapiChatController::class, 'availableFlows'])->name('workspaces.conversations.flows.index');
+    Route::post('workspaces/{workspace}/conversations/{thread}/flows', [UazapiChatController::class, 'startFlow'])->name('workspaces.conversations.flows.store');
     Route::post('workspaces/{workspace}/conversations/{thread}/send', [UazapiChatController::class, 'send'])->name('workspaces.conversations.send');
     Route::put('workspaces/{workspace}/conversations/{thread}/contact', [UazapiChatController::class, 'updateContact'])->name('workspaces.conversations.contact');
     Route::post('workspaces/{workspace}/conversations/{thread}/notes', [UazapiChatController::class, 'addNote'])->name('workspaces.conversations.notes');

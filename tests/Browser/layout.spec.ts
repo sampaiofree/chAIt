@@ -1683,26 +1683,26 @@ async function openPreviewFlow(page: Page) {
     };
 }
 
-test('canvas distinguishes messages, media and waits, limits previews and never shows internal descriptions', async ({
+test('canvas distinguishes messages, media and waits, shows the complete sequence and never shows internal descriptions', async ({
     page,
 }) => {
     await login(page);
     const release = await openPreviewFlow(page);
     const content = page.locator('.flow-node.node-content');
-    await expect(content.locator('.preview-item')).toHaveCount(2);
-    await expect(content.locator('.message-preview')).toContainText(
+    await expect(content.locator('.preview-item')).toHaveCount(4);
+    await expect(content.locator('.message-preview').first()).toContainText(
         'Olá! Esta é uma mensagem para o contato.',
     );
     await expect(content.locator('.preview-label').first()).toHaveText(
         'Mensagem',
     );
-    await expect(content.locator('.preview-label').last()).toHaveText('Imagem');
+    await expect(content.locator('.media-type')).toHaveText('Imagem');
     await expect(content).toContainText('catalogo.png');
-    await expect(content).toContainText('+ 2 itens na sequência');
+    await expect(content).toContainText('Mensagem depois da espera.');
     await expect(content).not.toContainText('DESCRIÇÃO INTERNA EXISTENTE');
     expect(
         await content
-            .locator('.message-preview .preview-text')
+            .locator('.message-preview .preview-text').first()
             .evaluate((element) => element.scrollHeight > element.clientHeight),
     ).toBe(true);
     await content.click();
@@ -1712,13 +1712,13 @@ test('canvas distinguishes messages, media and waits, limits previews and never 
     await page
         .getByRole('button', { name: 'Remover item 1', exact: true })
         .click();
-    await expect(content.locator('.preview-item')).toHaveCount(2);
-    await expect(content.locator('.preview-label').first()).toHaveText(
+    await expect(content.locator('.preview-item')).toHaveCount(3);
+    await expect(content.locator('.media-type')).toHaveText(
         'Imagem',
     );
-    await expect(content.locator('.preview-label').last()).toHaveText('Espera');
+    await expect(content.locator('.preview-label').first()).toHaveText('Espera');
     await expect(content).toContainText('Aguardar 7 segundos');
-    await expect(content).toContainText('+ 1 item na sequência');
+    await expect(content).toContainText('Mensagem depois da espera.');
     await expect(page.getByText('Todas as alterações salvas')).toBeVisible();
     await release();
 });
@@ -1797,7 +1797,8 @@ test('empty blocks and configured actions show useful summaries instead of descr
     await expect(page.locator('.flow-node.node-wait_reply')).toContainText(
         'Prazo: 1 dia.',
     );
-    await page.getByLabel('Prazo (segundos, de 60 a 604800)').fill('120');
+    await page.getByLabel('Unidade do prazo para resposta').selectOption('60');
+    await page.getByLabel('Prazo para resposta', { exact: true }).fill('2');
     await expect(page.locator('.flow-node.node-wait_reply')).toContainText(
         'Prazo: 2 minutos.',
     );

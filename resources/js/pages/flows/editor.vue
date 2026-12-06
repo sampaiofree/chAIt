@@ -5,6 +5,7 @@ import { useMediaQuery } from '@vueuse/core';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import FlowExecutionEvents from '@/components/FlowExecutionEvents.vue';
 import AiInactivityInput from '@/components/AiInactivityInput.vue';
+import WaitReplyTimeoutInput from '@/components/WaitReplyTimeoutInput.vue';
 import FlowFieldHelp from '@/components/FlowFieldHelp.vue';
 import ContactTemplateInput from '@/components/ContactTemplateInput.vue';
 import { type ContactTemplate } from '@/lib/contactTemplate';
@@ -14,6 +15,8 @@ import {
     type ConditionCheck,
 } from '@/lib/flowCondition';
 import FlowContentButtonEditor from '@/components/FlowContentButtonEditor.vue';
+import FlowMediaPreview from '@/components/FlowMediaPreview.vue';
+import { useFlowContentReorder } from '@/composables/useFlowContentReorder';
 import type { ContentButton } from '@/lib/flowContentButton';
 import FlowMenuEditor from '@/components/FlowMenuEditor.vue';
 import FlowTransferActions, {
@@ -36,6 +39,7 @@ import {
     X,
     ChevronUp,
     ChevronDown,
+    GripVertical,
     Bold,
     Italic,
     Strikethrough,
@@ -1302,7 +1306,21 @@ function removeText(index: number) {
     selected.value?.data.items?.splice(index, 1);
     markDirty();
 }
-function moveText(index: number, direction: number) {
+const mediaPreviewBaseUrl = `/workspaces/${props.workspace.id}/flows/${props.flow.id}/assets`;
+const contentReorder = useFlowContentReorder<FlowItem>({
+    items: () => selected.value?.data.items,
+    selection: () => selectedId.value,
+    disabled: () => editorControlsDisabled.value,
+    commit: (items) => {
+        if (!selected.value || editorControlsDisabled.value) return;
+        selected.value.data.items = items;
+        markDirty();
+    },
+});
+const { drag: contentDrag, announcement: contentMoveAnnouncement } =
+    contentReorder;
+function moveContentItem(index: number, direction: number) {
+    if (editorControlsDisabled.value) return;
     const messages = selected.value?.data.items;
     if (
         !messages ||
@@ -1315,6 +1333,7 @@ function moveText(index: number, direction: number) {
         messages[index],
     ];
     markDirty();
+    contentReorder.announce(messages[index + direction].id);
 }
 function formatText(message: FlowItem, format: 'bold' | 'italic' | 'strike') {
     messageInputs
@@ -1924,18 +1943,50 @@ onBeforeUnmount(() =>
                         </h3>
                         <p>
                             Mensagens e arquivos são enviados nesta ordem. As
-                            esperas criam uma pausa entre os envios.
+                            esperas criam uma pausa entre os envios. Arraste pela
+                            alça ou use as setas para mudar a ordem.
+                        </p>
+                        <p class="sr-only" role="status" aria-live="polite">
+                            {{ contentMoveAnnouncement }}
                         </p>
                         <article
                             v-for="(item, index) in selected.data.items"
                             :key="item.id"
                             class="message-item"
+                            :data-content-item-id="item.id"
+                            :class="{
+                                'message-item--dragging':
+                                    contentDrag?.itemId === item.id,
+                                'message-item--drop-before':
+                                    contentDrag?.targetId === item.id &&
+                                    contentDrag.itemId !== item.id &&
+                                    !contentDrag.after,
+                                'message-item--drop-after':
+                                    contentDrag?.targetId === item.id &&
+                                    contentDrag.itemId !== item.id &&
+                                    contentDrag.after,
+                            }"
                             :data-issue-field="`item-${index}-${item.kind}`"
                         >
                             <div class="item-heading">
+                                <button
+                                    type="button"
+                                    class="content-drag-handle"
+                                    :aria-label="`Arrastar item ${index + 1} para reordenar`"
+                                    :title="`Arrastar item ${index + 1} para reordenar`"
+                                    :disabled="
+                                        editorControlsDisabled ||
+                                        (selected.data.items?.length || 0) < 2
+                                    "
+                                    @pointerdown="contentReorder.start($event, item.id)"
+                                ><GripVertical :size="16" aria-hidden="true" />
+                                </button>
+                                <span class="content-item-position">
+                                    {{ index + 1 }}.
+                                </span>
                                 <strong>{{
                                     item.kind === 'text'
-                                        ? `Texto da mensagem ${index + 1}`
+                                        ? 'Texto'
                                         : item.kind === 'delay'
                                           ? 'Atraso'
                                           : item.kind === 'button'
@@ -1944,21 +1995,23 @@ onBeforeUnmount(() =>
                                 }}</strong>
                                 <div>
                                     <AppIconButton
-                                        :disabled="index === 0"
-                                        @click="moveText(index, -1)"
+                                        :disabled="editorControlsDisabled || index === 0"
+                                        @click="moveContentItem(index, -1)"
                                         label="Mover para cima"
                                         ><ChevronUp :size="16" /></AppIconButton
                                     ><AppIconButton
                                         :disabled="
+                                            editorControlsDisabled ||
                                             index ===
                                             (selected.data.items?.length || 0) -
                                                 1
                                         "
-                                        @click="moveText(index, 1)"
+                                        @click="moveContentItem(index, 1)"
                                         label="Mover para baixo"
                                         ><ChevronDown
                                             :size="16" /></AppIconButton
                                     ><AppIconButton
+                                        :disabled="editorControlsDisabled"
                                         @click="removeText(index)"
                                         :label="`Remover item ${index + 1}`"
                                         ><X :size="16"
@@ -2026,6 +2079,12 @@ onBeforeUnmount(() =>
                                 @change="markDirty"
                             />
                             <template v-else>
+                                <FlowMediaPreview
+                                    :asset-id="item.asset_id"
+                                    :media-type="item.media_type"
+                                    :original-name="item.original_name"
+                                    :preview-base-url="mediaPreviewBaseUrl"
+                                />
                                 <input
                                     type="file"
                                     :accept="
@@ -2039,9 +2098,6 @@ onBeforeUnmount(() =>
                                     "
                                     @change="uploadMedia($event, item)"
                                 />
-                                <small v-if="item.original_name">{{
-                                    item.original_name
-                                }}</small>
                                 <label class="field-label"
                                     >Legenda (opcional)<ContactTemplateInput
                                         :workspace-id="workspace.id"
@@ -2701,18 +2757,12 @@ onBeforeUnmount(() =>
                         >
                             <Plus :size="16" />Criar campo personalizado
                         </AppButton>
-                        <label class="field-label"
-                            >Prazo (segundos, de 60 a 604800)<Input
-                                data-issue-field="timeout_seconds"
-                                v-model.number="selected.data.timeout_seconds"
-                                type="number"
-                                min="60"
-                                max="604800"
-                                @input="markDirty" /></label
-                        ><small
-                            >O padrão é 86400 segundos (24 horas). Somente
-                            respostas de texto preenchem o campo.</small
-                        >
+                        <WaitReplyTimeoutInput
+                            :key="selected.id"
+                            v-model="selected.data.timeout_seconds"
+                            @update:model-value="markDirty"
+                        />
+                        <small>Somente respostas de texto preenchem o campo.</small>
                         <label class="field-label">
                             Intervalo para agrupar mensagens (segundos)
                             <Input
@@ -3384,6 +3434,7 @@ onBeforeUnmount(() =>
                             :id="id"
                             :data="data"
                             :reference="reference"
+                            :media-preview-base-url="mediaPreviewBaseUrl"
                             @add="startAdd" /></template
                     ><Background
                         pattern-color="var(--border)"
@@ -3776,6 +3827,7 @@ onBeforeUnmount(() =>
     line-height: 1.6;
 }
 .message-item {
+    position: relative;
     margin-top: 13px;
     padding: 10px;
     border: 1px solid var(--border);
@@ -3786,6 +3838,63 @@ onBeforeUnmount(() =>
     align-items: center;
     justify-content: space-between;
     margin-bottom: 8px;
+    gap: 5px;
+}
+.item-heading strong {
+    flex: 1;
+    min-width: 0;
+}
+.item-heading > div {
+    flex: none;
+}
+.content-item-position {
+    color: var(--muted-foreground);
+    font-size: 12px;
+}
+.item-heading .content-drag-handle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 32px;
+    height: 32px;
+    cursor: grab;
+    touch-action: none;
+}
+.content-drag-handle:active {
+    cursor: grabbing;
+}
+.content-drag-handle:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+}
+.message-item--dragging {
+    opacity: 0.5;
+}
+.message-item--drop-before::before,
+.message-item--drop-after::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--ring);
+    pointer-events: none;
+}
+.message-item--drop-before::before {
+    top: -8px;
+}
+.message-item--drop-after::after {
+    bottom: -8px;
+}
+.message-item > .flow-media-preview {
+    margin-bottom: 10px;
+}
+.message-item input[type='file'] {
+    width: 100%;
+    min-width: 0;
+    font-size: 12px;
 }
 .item-heading strong {
     font-size: 10px;
@@ -3797,8 +3906,8 @@ onBeforeUnmount(() =>
 }
 .item-heading button,
 .format-tools button {
-    width: 24px;
-    height: 23px;
+    width: 32px;
+    height: 32px;
     border: 1px solid var(--border);
     border-radius: 5px;
     background: var(--card);
@@ -3807,6 +3916,13 @@ onBeforeUnmount(() =>
 }
 .item-heading button:disabled {
     opacity: 0.35;
+}
+@media (max-width: 767px) {
+    .item-heading button,
+    .item-heading .content-drag-handle {
+        width: 36px;
+        height: 44px;
+    }
 }
 .format-tools {
     margin-bottom: 6px;
