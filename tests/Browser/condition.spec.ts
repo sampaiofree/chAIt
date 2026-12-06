@@ -15,7 +15,10 @@ async function login(page: Page) {
     await page.getByRole('button', { name: 'Entrar', exact: true }).click();
     await expect(page).toHaveURL(/\/dashboard$/);
 }
-async function fixture(page: Page, complete = false) {
+async function fixture(
+    page: Page,
+    { complete = false, includeMenu = false } = {},
+) {
     await login(page);
     const flowsUrl = await page
         .getByRole('link', { name: 'Fluxos', exact: true })
@@ -77,12 +80,24 @@ async function fixture(page: Page, complete = false) {
             },
             {
                 id: 'yes',
-                type: 'content',
+                type: includeMenu ? 'menu' : 'content',
                 position: { x: 80, y: 580 },
-                data: {
-                    label: 'Resposta Sim',
-                    items: [{ id: 'yes-text', kind: 'text', text: 'Sim' }],
-                },
+                data: includeMenu
+                    ? {
+                          label: 'Menu',
+                          menu_format: 'numeric',
+                          question: 'Escolha um assunto',
+                          options: [
+                              { id: 'sales', label: 'Vendas' },
+                              { id: 'support', label: 'Suporte' },
+                          ],
+                      }
+                    : {
+                          label: 'Resposta Sim',
+                          items: [
+                              { id: 'yes-text', kind: 'text', text: 'Sim' },
+                          ],
+                      },
             },
             {
                 id: 'no',
@@ -116,6 +131,18 @@ async function fixture(page: Page, complete = false) {
                 sourceHandle: 'no',
                 targetHandle: 'input',
             },
+            ...(includeMenu
+                ? [
+                      {
+                          id: 'menu-edge',
+                          source: 'yes',
+                          target: 'no',
+                          sourceHandle: 'option:sales',
+                          targetHandle: 'input',
+                          type: 'smoothstep',
+                      },
+                  ]
+                : []),
         ],
         viewport: { x: 0, y: 0, zoom: 1 },
     };
@@ -142,7 +169,7 @@ async function fixture(page: Page, complete = false) {
         page.getByRole('heading', { name: 'Verificações do contato' }),
     ).toBeVisible();
 
-    return { endpoint, field, tag };
+    return { endpoint, field, tag, edges: graph.edges };
 }
 
 test('condition cards configure mixed checks and preserve both connections after edits and reload', async ({
@@ -235,13 +262,110 @@ async function pointOnEdge(edge: Locator, fraction: number) {
     }, fraction);
 }
 
+test('connections follow bottom and side handles through dragging, zoom and reload', async ({
+    page,
+}) => {
+    const { endpoint, edges } = await fixture(page, { includeMenu: true });
+    const verifyAlignment = async () => {
+        for (const edge of edges) {
+            const path = page.locator(
+                `.vue-flow__edge[data-id="${edge.id}"] .vue-flow__edge-path`,
+            );
+            await expect
+                .poll(
+                    () =>
+                        path.evaluate((element, edge) => {
+                            const line = element as SVGPathElement;
+                            const matrix = line.getScreenCTM()!;
+                            const distanceToHandle = (
+                                nodeId: string,
+                                handleId: string,
+                                length: number,
+                            ) => {
+                                const handle = document.querySelector(
+                                    `.vue-flow__handle[data-nodeid="${nodeId}"][data-handleid="${handleId}"]`,
+                                )!;
+                                const rect = handle.getBoundingClientRect();
+                                const position =
+                                    handle.getAttribute('data-handlepos');
+                                const point = line
+                                    .getPointAtLength(length)
+                                    .matrixTransform(matrix);
+                                const x =
+                                    position === 'right'
+                                        ? rect.right
+                                        : rect.left + rect.width / 2;
+                                const y =
+                                    position === 'bottom'
+                                        ? rect.bottom
+                                        : position === 'top'
+                                          ? rect.top
+                                          : rect.top + rect.height / 2;
+
+                                return Math.hypot(point.x - x, point.y - y);
+                            };
+
+                            return Math.max(
+                                distanceToHandle(
+                                    edge.source,
+                                    edge.sourceHandle,
+                                    0,
+                                ),
+                                distanceToHandle(
+                                    edge.target,
+                                    edge.targetHandle,
+                                    line.getTotalLength(),
+                                ),
+                            );
+                        }, edge),
+                    { message: `Conexão alinhada aos conectores: ${edge.id}` },
+                )
+                .toBeLessThan(2);
+        }
+    };
+
+    await verifyAlignment();
+    const connection = page.locator('.vue-flow__edge[data-id="yes-edge"]');
+    const action = connection.locator('.flow-connection-action');
+    const originalActionX = await action.getAttribute('x');
+
+    const block = page.locator(
+        '.vue-flow__node[data-id="condition"] .node-header',
+    );
+    const start = (await block.boundingBox())!;
+    const x = start.x + start.width / 2;
+    const y = start.y + start.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 100, y + 50, { steps: 10 });
+    await page.mouse.up();
+    await expect(action).not.toHaveAttribute('x', originalActionX!);
+    await verifyAlignment();
+
+    const saved = page.waitForResponse(
+        (response) =>
+            response.url().endsWith(`${endpoint}/editor-state`) &&
+            response.request().method() === 'PUT' &&
+            response.ok(),
+    );
+    const viewport = page.locator('.vue-flow__transformationpane');
+    const originalTransform = await viewport.getAttribute('style');
+    await page.getByRole('button', { name: 'Aproximar', exact: true }).click();
+    await expect(viewport).not.toHaveAttribute('style', originalTransform!);
+    await verifyAlignment();
+    await saved;
+
+    await page.reload();
+    await verifyAlignment();
+});
+
 test('deleting a connection saves only that removal and frees its output', async ({
     page,
 }) => {
     const { endpoint } = await fixture(page);
     const edge = page.locator('.vue-flow__edge[data-id="yes-edge"]');
     const remove = edge.getByRole('button', { name: 'Excluir conexão' });
-    const point = await pointOnEdge(edge, 0.65);
+    const point = await pointOnEdge(edge, 0.25);
 
     await expect(remove).toBeHidden();
     await page.mouse.move(point.x, point.y);
@@ -356,7 +480,7 @@ test.describe('touch canvas', () => {
 test('condition cards remain usable with keyboard in both themes and responsive widths', async ({
     page,
 }, testInfo) => {
-    await fixture(page, true);
+    await fixture(page, { complete: true });
 
     for (const width of [1440, 1280, 1024, 768, 390]) {
         await page.setViewportSize({ width, height: 900 });
@@ -394,7 +518,7 @@ test('condition cards remain usable with keyboard in both themes and responsive 
 test('resource deletion confirms data loss and explains published dependencies', async ({
     page,
 }) => {
-    const { endpoint, tag, field } = await fixture(page, true);
+    const { endpoint, tag, field } = await fixture(page, { complete: true });
     await page.getByRole('button', { name: 'Publicar', exact: true }).click();
     await expect(page.getByRole('dialog')).toContainText('Fluxo publicado');
     await page.getByRole('button', { name: 'Entendi', exact: true }).click();

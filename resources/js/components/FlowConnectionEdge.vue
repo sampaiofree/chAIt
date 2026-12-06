@@ -9,18 +9,22 @@ import {
 } from '@vue-flow/core';
 import { computed } from 'vue';
 
-const props = defineProps<{
-    edge: SmoothStepEdgeProps & Pick<EdgeProps, 'style' | 'type' | 'curvature'>;
-    selected: boolean;
-    editable: boolean;
-}>();
+defineOptions({ inheritAttrs: false });
+
+const props = defineProps<
+    SmoothStepEdgeProps &
+        Pick<EdgeProps, 'style' | 'type' | 'curvature'> & {
+            selected: boolean;
+            editable: boolean;
+        }
+>();
 const emit = defineEmits<{ remove: [] }>();
 
 const geometry = computed(() => {
     const [path, x, y] =
-        props.edge.type === 'smoothstep'
-            ? getSmoothStepPath(props.edge)
-            : getBezierPath(props.edge);
+        props.type === 'smoothstep'
+            ? getSmoothStepPath(props)
+            : getBezierPath(props);
 
     return { path, x, y };
 });
@@ -29,17 +33,17 @@ const geometry = computed(() => {
 <template>
     <g class="flow-connection" :class="{ 'is-selected': selected }">
         <BaseEdge
-            :id="edge.id"
-            :label="edge.label"
-            :label-style="edge.labelStyle"
-            :label-show-bg="edge.labelShowBg"
-            :label-bg-style="edge.labelBgStyle"
-            :label-bg-padding="edge.labelBgPadding"
-            :label-bg-border-radius="edge.labelBgBorderRadius"
-            :marker-start="edge.markerStart"
-            :marker-end="edge.markerEnd"
-            :interaction-width="edge.interactionWidth"
-            :style="edge.style"
+            :id="id"
+            :label="label"
+            :label-style="labelStyle"
+            :label-show-bg="labelShowBg"
+            :label-bg-style="labelBgStyle"
+            :label-bg-padding="labelBgPadding"
+            :label-bg-border-radius="labelBgBorderRadius"
+            :marker-start="markerStart"
+            :marker-end="markerEnd"
+            :interaction-width="interactionWidth"
+            :style="style"
             :path="geometry.path"
             :label-x="geometry.x"
             :label-y="geometry.y"

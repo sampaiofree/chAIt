@@ -3450,7 +3450,7 @@ onBeforeUnmount(() =>
                 >
                     <template #edge-default="edge">
                         <FlowConnectionEdge
-                            :edge="edge"
+                            v-bind="edge"
                             :selected="selectedEdgeId === edge.id"
                             :editable="!editorControlsDisabled"
                             @remove="removeEdge(edge.id)"
@@ -3458,7 +3458,7 @@ onBeforeUnmount(() =>
                     </template>
                     <template #edge-smoothstep="edge">
                         <FlowConnectionEdge
-                            :edge="edge"
+                            v-bind="edge"
                             :selected="selectedEdgeId === edge.id"
                             :editable="!editorControlsDisabled"
                             @remove="removeEdge(edge.id)"
