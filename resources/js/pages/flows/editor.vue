@@ -2264,7 +2264,7 @@ onBeforeUnmount(() =>
                                                 v-model="selected.data.ai_prompt"
                                                 aria-labelledby="ai_prompt-label"
                                                 rows="4"
-                                                maxlength="8000"
+                                                maxlength="12000"
                                                 placeholder="Descreva o papel, as informações disponíveis e quando concluir ou encaminhar."
                                                 @input="markDirty"
                                             ><template #label><span id="ai_prompt-label" @click="focusPendingField('ai_prompt')">O que a IA deve fazer?</span></template></ContactTemplateInput>
@@ -2280,7 +2280,7 @@ onBeforeUnmount(() =>
                                             initial-context
                                             aria-label="Contexto inicial"
                                             rows="4"
-                                            maxlength="8000"
+                                            maxlength="12000"
                                             placeholder="Insira Última mensagem para contextualizar a abertura da IA."
                                             @input="markDirty"
                                         />

@@ -206,7 +206,7 @@ class ContactTemplate
 
     public function prompt(mixed $value, array $snapshot): string
     {
-        $this->rendered($value, $snapshot, 8000, 'prompt', true);
+        $this->rendered($value, $snapshot, 12000, 'prompt', true);
         if (! is_array($value)) {
             return (string) $value;
         }

@@ -156,8 +156,8 @@ test('invalid images and excessive dimensions leave no assets or files', functio
     if ($case === 'corrupt') {
         $original = substr(flowImageBytes(100, 80), 0, 45);
     } else {
-        $width = $case === 'side' ? 16_385 : 8000;
-        $height = $case === 'side' ? 1 : 8000;
+        $width = $case === 'side' ? 16_385 : 12000;
+        $height = $case === 'side' ? 1 : 12000;
         $png = flowImageBytes(10, 10);
         $header = pack('NN', $width, $height).substr($png, 24, 5);
         $original = substr($png, 0, 16).$header.pack('N', crc32('IHDR'.$header)).substr($png, 33);

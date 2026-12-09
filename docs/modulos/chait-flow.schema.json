@@ -1297,7 +1297,7 @@
                                         "anyOf": [
                                             {
                                                 "type": "string",
-                                                "maxLength": 8000
+                                                "maxLength": 12000
                                             },
                                             {
                                                 "type": "object",
@@ -1325,7 +1325,7 @@
                                                                         },
                                                                         "text": {
                                                                             "type": "string",
-                                                                            "maxLength": 8000
+                                                                            "maxLength": 12000
                                                                         }
                                                                     },
                                                                     "required": [
@@ -1572,7 +1572,7 @@
                                         "anyOf": [
                                             {
                                                 "type": "string",
-                                                "maxLength": 8000
+                                                "maxLength": 12000
                                             },
                                             {
                                                 "type": "object",
@@ -1600,7 +1600,7 @@
                                                                         },
                                                                         "text": {
                                                                             "type": "string",
-                                                                            "maxLength": 8000
+                                                                            "maxLength": 12000
                                                                         }
                                                                     },
                                                                     "required": [
