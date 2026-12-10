@@ -1,6 +1,6 @@
 # Documentação do chAIt
 
-> **Atualizado em:** 2026-11-25
+> **Atualizado em:** 2026-12-10 (inclusão do planejamento de histórico local; não representa revisão geral do código)
 > **Base desta revisão:** revisão geral estática de 17/10/2026, sem testes ou homologação externa naquela revisão. Em 17/11/2026, inclusão pontual do planejamento de mensagens para IA, com evidências de testes locais registradas no documento específico; Em 21/11/2026, atualização pontual de Conversas, Leads e permissões de visibilidade; não representa nova revisão geral dos módulos.
 > **Fase atual:** fundação do workspace, autenticação, chat WhatsApp, editor/runtime de fluxos, blocos, Assistente IA de Fluxos, Sequências, Webhooks Externos e configurações estão implementados localmente. Leads tem listagem, ficha e cadastro manual implementados. O chat em tempo real depende de ativação e infraestrutura; integrações e operação real mantêm homologações parciais registradas nos documentos específicos.
 
@@ -14,7 +14,7 @@
 - Vue Flow para o editor visual de fluxos; versões publicadas executam no backend.
 - Chat e multiatendimento como primeira entrega.
 - Ao finalizar, liberar o responsável ativo e preservar o último atendente e histórico operacional.
-- Manter o histórico completo de mensagens na UAZAPI, aceitando sua retenção limitada. A revisão de 17/10 mantém prévia local de até 200 caracteres e conteúdo temporário criptografado por até 24 horas nos dois modos, com lista local alimentada apenas por novas mensagens recebidas; ver [política e operação](operacao/chat-realtime.md).
+- **Nova direção aprovada em 10/12/2026, ainda não implementada:** histórico textual no PostgreSQL, sincronização assíncrona sob demanda, conexão desacoplada de operações locais e R2 adiado. Ver [planejamento e critérios de aceite](planejamento/historico-local-chat.md). O comportamento vigente, até a entrega, mantém o histórico completo na UAZAPI conforme [política e operação](operacao/chat-realtime.md).
 - Atendimento humano somente por gatilho definido; sem ele, processamento normal da conversa.
 - Responsável ou administrador pode responder, finalizar e criar notas.
 - Abas de atribuição e filtros na lista; contato com nome, email, CPF e notas; anexos documento/imagem/vídeo e busca na coluna de conversas.
@@ -39,6 +39,7 @@ O [plano de implementação de UX](ux/plano-de-implementacao.md) registra a dire
 
 | Documento                                                               | Responsabilidade                                                          | Situação                                                                                                       |
 | ----------------------------------------------------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| [Histórico local e desacoplamento da conexão WhatsApp](planejamento/historico-local-chat.md) | Persistência, sincronização, conexão, controle de carga e critérios de aceite. | Direção aprovada em 10/12/2026; implementação pendente. |
 | [Registro de decisões](planejamento/decisoes.md)                        | Decisões confirmadas, sequência de discussão e dependências.              | Atualizado após cada resposta do responsável pelo produto.                                                     |
 | [Chat em tempo real](operacao/chat-realtime.md)                         | Lista local, Reverb, processamento temporário, ativação e recuperação.    | Implementado sob configuração; infraestrutura e capacidade exigem homologação.                                 |
 | [Deploy](operacao/deploy.md)                                            | Comandos via SSH para primeira instalação, atualizações e verificação.    | Guia manual para servidor configurado.                                                                         |
