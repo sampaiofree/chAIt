@@ -6,6 +6,7 @@ use App\Models\Contact;
 use App\Models\ContactChannel;
 use App\Models\ContactCustomFieldValue;
 use App\Models\ExternalWebhook;
+use App\Models\ExternalWebhookEvent;
 use App\Models\ExternalWebhookReceipt;
 use App\Models\FlowExecution;
 use App\Models\Thread;
@@ -16,6 +17,7 @@ use App\Models\Workspace;
 use App\Services\Contacts\InternationalPhone;
 use App\Services\ExternalWebhooks\PayloadFields;
 use App\Services\ExternalWebhooks\WebhookFailure;
+use App\Services\ExternalWebhooks\WebhookFlowStarter;
 use App\Services\Flows\FlowRuntime;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -302,6 +304,7 @@ test('malformed conditions and destinations produce validation errors', function
 
 test('the migration canonicalizes existing phones before adding the unique index', function () {
     [, $workspace] = externalFixture();
+    (require database_path('migrations/2026_12_11_000001_create_external_webhook_events.php'))->down();
     $migration = require database_path('migrations/2026_10_14_000003_create_external_webhooks.php');
     $migration->down();
     $id = DB::table('contacts')->insertGetId(['workspace_id' => $workspace->id, 'phone' => '+55 (27) 99999-9999', 'display_name' => 'Keep me', 'created_at' => now(), 'updated_at' => now()]);
@@ -312,6 +315,7 @@ test('the migration canonicalizes existing phones before adding the unique index
 
 test('the migration detects canonical collisions without modifying or merging contacts', function () {
     [, $workspace] = externalFixture();
+    (require database_path('migrations/2026_12_11_000001_create_external_webhook_events.php'))->down();
     $migration = require database_path('migrations/2026_10_14_000003_create_external_webhooks.php');
     $migration->down();
     foreach (['+55 (27) 99999-9999', '5527999999999'] as $phone) {
@@ -436,4 +440,151 @@ test('webhook test mode has no flow effects and unavailable flows preserve conta
     expect(Contact::where('workspace_id', $workspace->id)->count())->toBe(1)
         ->and($webhook->receipts()->latest('id')->first()->flow_result['status'])->toBe('flow_unavailable')
         ->and(FlowExecution::count())->toBe(0);
+});
+
+test('completed events preserve CRM tags and the active execution on retry', function () {
+    Queue::fake();
+    [, $workspace, $webhook] = externalFixture();
+    UazapiConnection::factory()->create(['workspace_id' => $workspace->id]);
+    [$flow] = webhookPublishedFlow($workspace);
+    $tag = $workspace->tags()->create(['name' => 'Compra']);
+    externalActivate($webhook, [externalMapping('display_name', ['name'])], [
+        ['condition' => null, 'add' => [$tag->id], 'remove' => [], 'flow_id' => $flow->id],
+    ]);
+    $payload = ['event_id' => 'purchase-1', 'phone' => '5527999999999', 'name' => 'Cliente'];
+    $original = $this->postJson(externalReceiveUrl($webhook), $payload)->assertOk()->assertJsonPath('duplicate', false)->json('receipt_id');
+    $execution = FlowExecution::sole();
+    $contact = Contact::sole();
+    $contact->update(['display_name' => 'Alterado depois']);
+    $contact->tags()->detach();
+    $this->postJson(externalReceiveUrl($webhook), array_reverse($payload, true))->assertOk()
+        ->assertJsonPath('status', 'processed')->assertJsonPath('duplicate', true)->assertJsonPath('original_receipt_id', $original);
+    expect($contact->fresh()->display_name)->toBe('Alterado depois')->and($contact->tags()->count())->toBe(0)
+        ->and(FlowExecution::count())->toBe(1)->and($execution->fresh()->status)->toBe('running')
+        ->and($webhook->receipts()->latest('id')->first()->duplicate)->toBeTrue();
+    Queue::assertPushed(ProcessFlowExecution::class, 1);
+});
+
+test('event conflicts reject changed content without new effects', function () {
+    [, , $webhook] = externalFixture();
+    externalActivate($webhook, [externalMapping('display_name', ['name'])]);
+    $payload = ['event_id' => 'sale', 'phone' => '5527999999999', 'name' => 'Original'];
+    $this->postJson(externalReceiveUrl($webhook), $payload)->assertOk();
+    $this->postJson(externalReceiveUrl($webhook), [...$payload, 'name' => 'Outro'])->assertStatus(409)->assertJsonPath('code', 'event_conflict');
+    expect(Contact::sole()->display_name)->toBe('Original')->and(ExternalWebhookEvent::count())->toBe(1);
+});
+
+test('different event IDs and missing IDs continue to process the same contact', function () {
+    Queue::fake();
+    [, $workspace, $webhook] = externalFixture();
+    UazapiConnection::factory()->create(['workspace_id' => $workspace->id]);
+    [$flow] = webhookPublishedFlow($workspace);
+    externalActivate($webhook, [], [['condition' => null, 'add' => [], 'remove' => [], 'flow_id' => $flow->id]]);
+    foreach ([['event_id' => 'first'], ['event_id' => 'second'], [], []] as $extra) {
+        $this->postJson(externalReceiveUrl($webhook), ['phone' => '5527999999999', ...$extra])->assertOk()->assertJsonPath('duplicate', false);
+    }
+    expect(Contact::count())->toBe(1)->and(FlowExecution::count())->toBe(4)->and(ExternalWebhookEvent::count())->toBe(2);
+});
+
+test('event identities are isolated by integration and workspace', function () {
+    [, , $first] = externalFixture();
+    [, , $foreign] = externalFixture();
+    $second = $first->replicate(['endpoint_key']);
+    $second->endpoint_key = bin2hex(random_bytes(32));
+    $second->save();
+    foreach ([$first, $second, $foreign] as $webhook) {
+        externalActivate($webhook);
+        $this->postJson(externalReceiveUrl($webhook), ['event_id' => 'same', 'phone' => '5527999999999'])->assertOk()->assertJsonPath('duplicate', false);
+    }
+    expect(ExternalWebhookEvent::count())->toBe(3)->and(Contact::count())->toBe(2);
+});
+
+test('a rolled back event can retry successfully without partial effects', function () {
+    [, $workspace, $webhook] = externalFixture();
+    externalActivate($webhook, [], [['condition' => null, 'add' => [], 'remove' => [], 'flow_id' => webhookPublishedFlow($workspace)[0]->id]]);
+    $this->mock(WebhookFlowStarter::class)->shouldReceive('start')->once()->andThrow(new RuntimeException('private content'));
+    $payload = ['event_id' => 'retry', 'phone' => '5527999999999'];
+    $this->postJson(externalReceiveUrl($webhook), $payload)->assertStatus(500);
+    expect(Contact::count())->toBe(0)->and(ExternalWebhookEvent::count())->toBe(0);
+    app()->forgetInstance(WebhookFlowStarter::class);
+    $this->postJson(externalReceiveUrl($webhook), $payload)->assertOk()->assertJsonPath('duplicate', false);
+    expect(Contact::count())->toBe(1)->and(ExternalWebhookEvent::count())->toBe(1);
+});
+
+test('failure after flow creation rolls back the event and permits one execution on retry', function () {
+    Queue::fake();
+    [, $workspace, $webhook] = externalFixture();
+    UazapiConnection::factory()->create(['workspace_id' => $workspace->id]);
+    [$flow] = webhookPublishedFlow($workspace);
+    externalActivate($webhook, [], [['condition' => null, 'add' => [], 'remove' => [], 'flow_id' => $flow->id]]);
+    ExternalWebhookReceipt::updating(function ($receipt) {
+        if ($receipt->status === 'processed') {
+            throw new RuntimeException('Failure before commit');
+        }
+    });
+    $payload = ['event_id' => 'rollback-flow', 'phone' => '5527999999999'];
+    try {
+        $this->postJson(externalReceiveUrl($webhook), $payload)->assertStatus(500);
+        expect(Contact::count())->toBe(0)->and(FlowExecution::count())->toBe(0)->and(ExternalWebhookEvent::count())->toBe(0);
+    } finally {
+        ExternalWebhookReceipt::flushEventListeners();
+    }
+    $this->postJson(externalReceiveUrl($webhook), $payload)->assertOk()->assertJsonPath('duplicate', false);
+    $this->postJson(externalReceiveUrl($webhook), $payload)->assertOk()->assertJsonPath('duplicate', true);
+    expect(FlowExecution::count())->toBe(1)->and(ExternalWebhookEvent::count())->toBe(1);
+});
+
+test('invalid explicit event IDs cannot silently bypass deduplication', function (mixed $id) {
+    [, , $webhook] = externalFixture();
+    externalActivate($webhook);
+    $this->postJson(externalReceiveUrl($webhook), ['event_id' => $id, 'phone' => '5527999999999'])->assertUnprocessable()->assertJsonPath('code', 'invalid_event_id');
+    expect(Contact::count())->toBe(0)->and(ExternalWebhookEvent::count())->toBe(0);
+})->with([null, '', '   ', 123, false, [['id' => 'nested']], str_repeat('x', 256)]);
+
+test('test captures do not consume an event ID before activation', function () {
+    [, , $webhook] = externalFixture();
+    $payload = ['event_id' => 'test-then-live', 'phone' => '5527999999999'];
+    $this->postJson(externalReceiveUrl($webhook), $payload)->assertOk()->assertJsonPath('duplicate', false);
+    expect(ExternalWebhookEvent::count())->toBe(0);
+    externalActivate($webhook);
+    $this->postJson(externalReceiveUrl($webhook), $payload)->assertOk()->assertJsonPath('duplicate', false);
+    expect(Contact::count())->toBe(1);
+});
+
+test('event pruning has an independent retention window and stores no raw IDs or payloads', function () {
+    [, , $webhook] = externalFixture();
+    externalActivate($webhook);
+    $payload = ['event_id' => 'secret-event-key', 'phone' => '5527999999999'];
+    $original = $this->postJson(externalReceiveUrl($webhook), $payload)->assertOk()->json('receipt_id');
+    $stored = DB::table('external_webhook_events')->get()->toJson();
+    expect($stored)->not->toContain('secret-event-key')->not->toContain('5527999999999');
+    $this->travel(31)->days();
+    $this->artisan('webhooks:prune-receipts')->assertSuccessful();
+    expect($webhook->receipts()->count())->toBe(0);
+    $this->postJson(externalReceiveUrl($webhook), $payload)->assertOk()->assertJsonPath('duplicate', true)->assertJsonPath('original_receipt_id', $original);
+    $this->artisan('webhooks:prune-events')->assertSuccessful();
+    expect(ExternalWebhookEvent::count())->toBe(1);
+    $this->travel(60)->days();
+    $this->artisan('webhooks:prune-events')->assertSuccessful();
+    expect(ExternalWebhookEvent::count())->toBe(0);
+    $this->postJson(externalReceiveUrl($webhook), $payload)->assertOk()->assertJsonPath('duplicate', false);
+});
+
+test('webhook recovery dispatches the existing execution without restarting CRM or flows', function () {
+    Queue::fake();
+    [, $workspace, $webhook] = externalFixture();
+    UazapiConnection::factory()->create(['workspace_id' => $workspace->id]);
+    [$flow] = webhookPublishedFlow($workspace);
+    externalActivate($webhook, [], [['condition' => null, 'add' => [], 'remove' => [], 'flow_id' => $flow->id]]);
+    $this->postJson(externalReceiveUrl($webhook), ['event_id' => 'recover', 'phone' => '5527999999999'])->assertOk();
+    $execution = FlowExecution::sole();
+    Queue::fake();
+    $this->travel(2)->minutes();
+    $this->artisan('webhooks:recover-flows')->assertSuccessful();
+    Queue::assertPushed(ProcessFlowExecution::class, fn ($job) => $job->executionId === $execution->id);
+    expect(FlowExecution::count())->toBe(1)->and(ExternalWebhookEvent::count())->toBe(1);
+    DB::table('flow_events')->insert(['workspace_id' => $workspace->id, 'flow_execution_id' => $execution->id, 'event_type' => 'transition', 'created_at' => now(), 'updated_at' => now()]);
+    Queue::fake();
+    $this->artisan('webhooks:recover-flows')->assertSuccessful();
+    Queue::assertNothingPushed();
 });

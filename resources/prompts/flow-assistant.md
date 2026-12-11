@@ -37,7 +37,7 @@ Exemplo: Start → Conteúdo de boas-vindas. Mudar a mensagem inicial significa 
 
 ## Conteúdo (`content`)
 
-Envia os itens de `items` na ordem configurada. `kind=text` envia `text`; `kind=media` usa um arquivo selecionado; `kind=delay` aguarda o tempo configurado antes de prosseguir. `kind=button` envia seu próprio `text` com exatamente uma ação em `button`: `kind=url` com `label` e `url`, `kind=reply` com `label`, ou `kind=copy` com `label` e `copy_text`. Cada Conteúdo aceita no máximo um elemento Botão. Depois dos itens, segue pela saída `next` (Próximo passo). Atraso não é espera por uma resposta.
+Envia os itens de `items` na ordem configurada. `kind=text` envia `text`; `kind=media` usa um arquivo selecionado; `kind=delay` aguarda `seconds` de 3 a 10 (padrão 3) antes de prosseguir. Seu campo opcional `presence` aceita `none` (padrão), `composing` (Digitando...) ou `recording` (Gravando áudio...). O indicador ocupa a própria espera, sem tempo adicional. Não infira presença pelo próximo item. No bloco IA, os indicadores são automáticos, sem configuração adicional. `kind=button` envia seu próprio `text` com exatamente uma ação em `button`: `kind=url` com `label` e `url`, `kind=reply` com `label`, ou `kind=copy` com `label` e `copy_text`. Cada Conteúdo aceita no máximo um elemento Botão. Depois dos itens, segue pela saída `next` (Próximo passo). Atraso não é espera por uma resposta.
 
 Cada item precisa de `id` local não vazio e único, além do `kind`. Preserve IDs existentes ao editar. Consulte regras e limites dos textos, mídias e atrasos no catálogo. Arquivos exigem seleção manual: não invente `asset_id`, não use URLs fictícias e não prometa um envio sem o recurso configurado.
 

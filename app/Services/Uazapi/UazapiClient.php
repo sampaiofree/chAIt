@@ -150,6 +150,19 @@ class UazapiClient
         ], interactive: true));
     }
 
+    /** Presence never creates message history or uses the administrative token. */
+    public function sendPresence(UazapiConnection $connection, string $number, string $presence, ?int $milliseconds = null): void
+    {
+        if (! $connection->instance_token || ! filled($connection->instance_token) || ! in_array($presence, ['composing', 'recording', 'paused'], true)) {
+            return;
+        }
+        $payload = ['number' => $number, 'presence' => $presence];
+        if ($presence !== 'paused') {
+            $payload['delay'] = max(1, min(300000, $milliseconds ?? 1));
+        }
+        $this->execute($connection, 'post', '/message/presence', $payload, timeout: 2)->throw();
+    }
+
     public function sendText(UazapiConnection $connection, string $to, string $text, ?string $trackId = null, ?AiTurnBudget $budget = null): array
     {
         if (config('chat.enabled') && ! app(TransportContext::class)->direct) {

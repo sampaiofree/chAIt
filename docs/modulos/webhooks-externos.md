@@ -188,8 +188,8 @@ O briefing dos fluxos prevê começar os **campos personalizados com tipo texto*
 - Dois eventos simultâneos não podem gerar dois contatos para a mesma chave; usar restrição única e controle transacional.
 - Uma atualização do Webhook A pode ser seguida por outra do Webhook B; nos campos em conflito, prevalece o valor da **última operação confirmada no banco**, conforme aprovado. Não significa necessariamente o evento mais recente _na plataforma de origem_.
 - Aplicar tags dentro da mesma unidade lógica do upsert sempre que viável, evitando contato atualizado com operação de tags parcialmente contraditória.
-- Requisições **repetidas** não devem duplicar contatos ou vínculos de tags. Esta versão não deduplica eventos: todas as requisições válidas são processadas, inclusive retransmissões.
-- **Decisão:** não usar hash nem identificador externo para deduplicar nesta versão; JSONs idênticos podem representar eventos legítimos distintos.
+- Requisições **repetidas** não devem duplicar contatos ou vínculos de tags. Eventos ativos com `event_id` são deduplicados conforme o contrato da seção 13. Sem ID, cada requisição é processada novamente.
+- JSONs idênticos com IDs distintos continuam sendo eventos legítimos independentes. O hash do corpo é usado apenas para detectar conflito dentro do mesmo ID.
 
 ## 6. Referência de arquitetura Laravel
 
@@ -289,7 +289,7 @@ Não incluir telas de configuração de cabeçalhos, OAuth, HMAC, IPs permitidos
 - **Estados:** recebido, simulado, processado, sem alterações (`ignored`) e erro. Simulação utiliza a configuração atual do formulário e nunca escreve no CRM nem muda o estado.
 - **Proteções:** 256 KiB, profundidade 32, mil campos e 120 requisições/minuto por Webhook, configuráveis pelo servidor. Sem limite comercial de Webhooks. Requisições recusadas pelo rate limit não criam histórico para evitar crescimento abusivo.
 - **Operação:** histórico de metadados por 30 dias, últimos vinte registros na configuração. `webhooks:prune-receipts` é agendado diariamente. Logs não incluem valores, JSON, URL ou exceções SQL com bindings.
-- **Sem deduplicação:** nenhuma seleção de ID externo ou hash do payload. Contato e vínculos de tags permanecem únicos, mas cada evento é avaliado novamente.
+- **Idempotência (atualização de 11/12/2026):** `event_id` opcional na raiz, conforme seção 13. Sem ID, cada requisição é avaliada novamente.
 
 ### Validação
 
@@ -339,4 +339,41 @@ Validação desta mudança: 60 testes backend aprovados, tipos/build e formataç
 
 Cada regra pode selecionar um fluxo ativo e publicado, com ou sem operações de tags. As tags de todas as regras correspondentes são aplicadas; o fluxo escolhido é o da primeira regra correspondente que tiver fluxo. A simulação informa o fluxo escolhido sem executá-lo. Webhooks ativos impedem a desativação de fluxos referenciados.
 
-Após salvar o contato e as tags, o recebimento ativo usa a conexão WhatsApp do workspace e a versão publicada vigente. Se necessário, cria a conversa pela identidade do chat. Uma execução em andamento é interrompida para iniciar a nova; pausa de automação ou atendimento humano impede o disparo e preserva a execução existente. Falta de conexão, fluxo ou conversa também impede o disparo, sem desfazer a atualização do contato. O histórico registra o resultado, e o job da execução é enviado após o commit. Cada recebimento é um novo disparo, sem deduplicação adicional.
+Após salvar o contato e as tags, o recebimento ativo usa a conexão WhatsApp do workspace e a versão publicada vigente. Se necessário, cria a conversa pela identidade do chat. Uma execução em andamento é interrompida para iniciar a nova; pausa de automação ou atendimento humano impede o disparo e preserva a execução existente. Falta de conexão, fluxo ou conversa também impede o disparo, sem desfazer a atualização do contato. O histórico registra o resultado, e o job da execução é enviado após o commit. Cada evento novo é um disparo; retransmissões com o mesmo `event_id` não reiniciam o fluxo, conforme seção 13.
+
+
+## 13. Idempotência por evento — 11/12/2026
+
+A primeira entrega das recomendações técnicas cobre idempotência. As propostas de mascaramento geral de amostras, contrato detalhado de resultados de fluxo, redução de locks e fila de entrada permanecem fora desta entrega. A seleção do primeiro fluxo e a interrupção por novos eventos legítimos continuam como descrito acima.
+
+### Contrato do emissor
+
+Enviar `event_id` na raiz como texto não vazio de até 255 bytes. O ID identifica um evento lógico, não o contato, e deve ser preservado em todas as tentativas. Espaços fazem parte do ID; um ID composto apenas por espaços é inválido. Valores nulos, números, booleanos e objetos são rejeitados com `422 invalid_event_id`. Não há seleção de caminho alternativo nesta entrega; o emissor deve adaptar seu identificador para `event_id`.
+
+```json
+{"event_id":"purchase-123-approved","phone":"5527999999999","name":"Cliente fictício"}
+```
+
+- Evento novo em Ativo: processa normalmente e retorna `200`, `status`, `receipt_id`, `warnings`, `duplicate: false` e `original_receipt_id: null`.
+- Evento concluído com mesmo ID e conteúdo: retorna `200`, preserva `status` e `warnings` originais, com `duplicate: true`, novo `receipt_id` da tentativa e `original_receipt_id` da primeira tentativa concluída. Não altera CRM, tags ou fluxo, mesmo após mudança de configuração. O recibo original pode já ter sido descartado por retenção.
+- Mesmo ID e conteúdo diferente: retorna `409 event_conflict`, sem novos efeitos no CRM ou no fluxo. A comparação considera todo o JSON: ordem de propriedades e espaços de formatação não importam; ordem de arrays, campos adicionais, tipos e valores importam. Números JSON inteiros e decimais equivalentes são normalizados pela serialização.
+- Sem `event_id`: mantém o comportamento anterior, sem deduplicação garantida. IDs distintos para o mesmo telefone continuam sendo eventos distintos, inclusive para interromper/iniciar fluxos conforme a política vigente.
+- Modo Teste e simulação não reservam IDs nem iniciam fluxos. Uma captura em Teste não impede o processamento posterior em Ativo.
+
+A proteção vale por workspace e integração. Cada tentativa aceita pelo limitador tem recibo separado. A captura de amostra explicitamente habilitada continua independente do resultado no CRM.
+
+### Transação, concorrência e recuperação
+
+A chave lógica possui restrição única no banco. Sua reserva, a atualização do contato/tags, a criação/interrupção do fluxo e a conclusão do evento são confirmadas na mesma transação. Um erro anterior ao commit desfaz todos esses efeitos e permite tentar novamente com o mesmo ID. O processamento continua síncrono e usa os locks existentes; requisições concorrentes aguardam o lock e consultam o resultado concluído. Timeout, deadlock esgotado ou indisponibilidade geram erro retryável (`500`), nunca confirmação antecipada. Um registro incompleto encontrado defensivamente retorna `503 event_in_progress`; não há aceitação durável `202` nesta entrega.
+
+O job do fluxo continua sendo enviado após o commit. Falha nesse envio pode retornar `500` mesmo com o evento já concluído: o emissor pode repetir o mesmo ID e receber o sucesso idempotente. O recibo concluído é preservado. `webhooks:recover-flows`, agendado a cada minuto, reencaminha a execução existente quando ela permanece `running`, sem avanço além do início por mais de um minuto. Não cria outro fluxo nem reaplica o CRM; o runtime mantém seus locks. Scheduler e worker de automações precisam estar ativos. O sucesso HTTP não comprova entrega de mensagem WhatsApp.
+
+### Retenção e implantação
+
+`external_webhook_events` guarda hashes SHA-256 do ID e do JSON canônico, resultado público e referência numérica ao recibo, sem corpo ou ID em texto. Recibos continuam por 30 dias; chaves concluídas ficam por **90 dias por padrão**, independentemente dos recibos. `EXTERNAL_WEBHOOK_EVENT_RETENTION_DAYS` permite configurar outra janela positiva. `webhooks:prune-events` faz o descarte diário; após o descarte o ID pode ser processado novamente. Ajustar a janela à maior duração de reenvio dos emissores antes da implantação. Amostras e campos permanentes do CRM mantêm as políticas anteriores, sem nova garantia de remoção de segredos nesta entrega.
+
+Aplicar `php artisan migrate --force` antes de liberar o código aos receptores/workers e manter o scheduler ativo. IDs de eventos anteriores à migração não são reconstruídos. O contrato acrescenta campos à resposta e reserva `event_id`; alinhar emissores que já usem esse nome com outro significado.
+
+Validação: `php artisan test --compact tests/Feature/Chait/ExternalWebhookTest.php`. O teste multiprocesso `tests/Concurrency/external-webhook-events.php` usa PostgreSQL descartável, com `APP_ENV=testing`, `DB_URL` vazio e banco `chait_webhook_test_*`, ou banco `chait_test` com `DB_SCHEMA=chait_webhook_test_*` isolado e migrations aplicadas. O teste coordena dois receptores no lock do banco e verifica um evento, um contato, uma execução e dois recibos, com exatamente uma resposta duplicada.
+
+Evidência local desta entrega: 64 testes backend aprovados (420 asserções), cobrindo Webhooks e o gerenciador de execuções. O teste multiprocesso em schema PostgreSQL descartável confirmou concorrência e falha após commit; Pint dos arquivos alterados aprovado. Não houve implantação nem validação de entrega real pela UAZAPI.

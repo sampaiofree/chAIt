@@ -1285,8 +1285,8 @@ test('a synchronous media quota deferral resumes through the same durable tool r
     $f = assistantFixture();
     assistantFake([assistantCall('enviar_midia', ['asset_id' => $f['asset']->id], 'direct-deferred'), assistantText()]);
     $gateCalls = 0;
-    $this->mock(UazapiGate::class)->shouldReceive('acquire')->andReturnUsing(function () use (&$gateCalls) {
-        if (++$gateCalls === 1) {
+    $this->mock(UazapiGate::class)->shouldReceive('acquire')->andReturnUsing(function ($bucket, $interactive) use (&$gateCalls) {
+        if ($interactive && ++$gateCalls === 1) {
             throw new UazapiDeferredException(2, 'quota');
         }
 
@@ -1348,4 +1348,60 @@ test('async resumption keeps the inbound turn identity and counts the input only
         ->and($f['session']->fresh()->end_reason)->toBe('message_limit')
         ->and($f['session']->fresh()->message_count)->toBe(1)
         ->and(DB::table('ai_session_inputs')->count())->toBe(1);
+});
+
+test('AI presence surrounds real processing and audio transport in each delivery path', function (string $path) {
+    config(['chat.enabled' => $path === 'queued']);
+    $f = assistantFixture();
+    $bytes = "\xff\xfb\x90\x64".str_repeat("\0", 413)."\xff\xfb\x90\x64".str_repeat("\0", 413);
+    Storage::disk('local')->put('catalogo.png', $bytes);
+    $f['asset']->update(['mime_type' => 'audio/mpeg', 'original_name' => 'audio.mp3', 'size' => strlen($bytes)]);
+    assistantFake([assistantCall('enviar_midia', ['asset_id' => $f['asset']->id], 'audio'), assistantText('Pronto')], [
+        'api.uazapi.test/message/presence' => Http::response(['response' => 'ok']),
+    ]);
+    if ($path === 'fallback') {
+        $calls = 0;
+        $this->mock(UazapiGate::class)->shouldReceive('acquire')->andReturnUsing(function ($bucket, $interactive) use (&$calls) {
+            if ($interactive && ++$calls === 1) {
+                throw new UazapiDeferredException(1, 'quota');
+            }
+
+            return fn () => null;
+        });
+    }
+    app(AiSessionService::class)->process($f['session']->id, null);
+    if ($path !== 'direct') {
+        Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/send/media'));
+        if ($path === 'queued') {
+            Http::assertNotSent(fn ($request) => ($request['presence'] ?? null) === 'recording');
+        }
+        $operation = ChatOperation::where('track_id', 'ai-media-'.$f['session']->id.'-'.$f['asset']->id)->sole();
+        (new ProcessChatOperation($operation->id))->handle(app(UazapiClient::class), app(ChatPublisher::class));
+        app(AiSessionService::class)->process($f['session']->id, null);
+    }
+    $requests = Http::recorded()->map(fn ($pair) => $pair[0])->values();
+    $mediaIndex = $requests->search(fn ($request) => str_ends_with($request->url(), '/send/media'));
+    expect($mediaIndex)->not->toBeFalse();
+    expect($requests[$mediaIndex - 1]['presence'])->toBe('recording');
+    $responses = $requests->keys()->filter(fn ($index) => str_ends_with($requests[$index]->url(), '/responses'));
+    expect($responses)->toHaveCount(2);
+    expect($requests->take($responses->first())->contains(fn ($request) => ($request['presence'] ?? null) === 'composing'))->toBeTrue();
+    expect($requests->slice($mediaIndex + 1, $responses->last() - $mediaIndex - 1)->contains(fn ($request) => ($request['presence'] ?? null) === 'composing'))->toBeTrue();
+    expect($requests->filter(fn ($request) => str_ends_with($request->url(), '/send/media')))->toHaveCount(1);
+    expect(DB::table('ai_session_media_attempts')->count())->toBe(1);
+    // An idle retry of the opening is a no-op, including presence.
+    $count = Http::recorded()->count();
+    app(AiSessionService::class)->process($f['session']->id, null);
+    expect(Http::recorded()->count())->toBe($count);
+})->with(['direct', 'queued', 'fallback']);
+
+test('non audio AI media never activates recording and still restarts composing', function () {
+    $f = assistantFixture();
+    assistantFake([assistantCall('enviar_midia', ['asset_id' => $f['asset']->id], 'image'), assistantText()], [
+        'api.uazapi.test/message/presence' => Http::response(['response' => 'ok']),
+    ]);
+    app(AiSessionService::class)->process($f['session']->id, null);
+    Http::assertNotSent(fn ($request) => ($request['presence'] ?? null) === 'recording');
+    expect(Http::recorded(fn ($request) => ($request['presence'] ?? null) === 'composing'))->toHaveCount(2);
+    expect(Http::recorded(fn ($request) => str_ends_with($request->url(), '/send/media')))->toHaveCount(1);
 });

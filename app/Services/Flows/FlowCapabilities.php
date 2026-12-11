@@ -63,6 +63,7 @@ class FlowCapabilities
             'nodes.*.position.y' => ['required', 'numeric', 'between:-100000,100000'], 'nodes.*.data' => ['required', 'array'],
             'nodes.*.data.label' => ['required', 'string', 'max:120'], 'nodes.*.data.description' => ['nullable', 'string', 'max:500'],
             'nodes.*.data.items' => ['sometimes', 'array', 'max:100'], 'nodes.*.data.items.*.id' => ['required', 'string', 'max:64', 'distinct'],
+            'nodes.*.data.items.*.presence' => ['sometimes', 'string', 'in:none,composing,recording'],
             'nodes.*.data.items.*.kind' => ['required', 'in:text,media,delay,button'],
             'nodes.*.data.items.*.text' => ['nullable', 'string', 'max:4000'],
             'nodes.*.data.items.*.button' => ['nullable', 'array:kind,label,url,copy_text'],

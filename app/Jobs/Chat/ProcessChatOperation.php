@@ -20,6 +20,7 @@ use App\Services\Flows\AiMediaResult;
 use App\Services\Flows\AiSessionState;
 use App\Services\Flows\FlowExecutionManager;
 use App\Services\Flows\FlowMedia;
+use App\Services\Flows\FlowPresence;
 use App\Services\Flows\FlowRuntime;
 use App\Services\Uazapi\UazapiClient;
 use App\Services\Uazapi\UazapiDeferredException;
@@ -279,7 +280,29 @@ class ProcessChatOperation implements ShouldQueue
         $asset = FlowAsset::where('workspace_id', $operation->workspace_id)->findOrFail($payload['asset_id']);
         $bytes = app(FlowMedia::class)->contents($asset);
 
-        return $client->sendMedia($thread->uazapiConnection, $payload['to'], 'data:'.$asset->mime_type.';base64,'.base64_encode($bytes), $payload['media_type'], $payload['caption'] ?? null, $asset->original_name, $asset->mime_type, $operation->track_id);
+        $token = null;
+        $session = null;
+        if (preg_match('/^ai-media-([0-9]+)-([0-9]+)$/', (string) $operation->track_id, $matches)) {
+            $session = AiSession::find($matches[1]);
+            abort_unless($session && AiSessionState::current($session) && (int) $matches[2] === $asset->id, 409);
+            if (FlowMedia::type($asset->mime_type) !== 'audio') {
+                app(FlowPresence::class)->endSessionPhase($session);
+            }
+            if (FlowMedia::type($asset->mime_type) === 'audio') {
+                $token = app(FlowPresence::class)->begin($session->execution, $operation->track_id, 'recording', now()->addSeconds(28), $session->id);
+            }
+        }
+        try {
+            if ($session) {
+                abort_unless(AiSessionState::current($session), 409);
+            }
+
+            return $client->sendMedia($thread->uazapiConnection, $payload['to'], 'data:'.$asset->mime_type.';base64,'.base64_encode($bytes), $payload['media_type'], $payload['caption'] ?? null, $asset->original_name, $asset->mime_type, $operation->track_id);
+        } finally {
+            if ($session) {
+                app(FlowPresence::class)->end($session->execution, $token);
+            }
+        }
     }
 
     private function settle(ChatOperation $operation, string $status, array $result, ChatPublisher $publisher): void

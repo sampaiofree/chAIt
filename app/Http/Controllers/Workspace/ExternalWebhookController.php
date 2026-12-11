@@ -11,6 +11,7 @@ use App\Models\Workspace;
 use App\Services\AuditLogService;
 use App\Services\ExternalWebhooks\PayloadFields;
 use App\Services\ExternalWebhooks\WebhookDefinition;
+use App\Services\ExternalWebhooks\WebhookEvents;
 use App\Services\ExternalWebhooks\WebhookFailure;
 use App\Services\ExternalWebhooks\WebhookProcessor;
 use Illuminate\Http\JsonResponse;
@@ -206,22 +207,30 @@ class ExternalWebhookController extends Controller
             $result = DB::transaction(function () use ($model, $receipt, $payload, $processor, $start): array {
                 Workspace::whereKey($model->workspace_id)->lockForUpdate()->firstOrFail();
                 $current = ExternalWebhook::whereKey($model->id)->lockForUpdate()->firstOrFail();
-                $result = $current->status === 'test' ? ['status' => 'received', 'warnings' => []]
-                    : $processor->apply($current, $processor->prepare($current, $payload));
+                $result = $current->status === 'test' ? ['status' => 'received', 'warnings' => [], 'duplicate' => false]
+                    : app(WebhookEvents::class)->apply($current, $payload, $receipt->id,
+                        fn () => $processor->apply($current, $processor->prepare($current, $payload)));
+                // A transaction retry must not reuse attributes from a rolled-back attempt.
+                $receipt->refresh();
                 $receipt->update([...$result, 'duration_ms' => $this->duration($start)]);
 
                 return $result;
             }, 3);
 
-            return response()->json(['status' => $result['status'], 'receipt_id' => $receipt->id, 'warnings' => $result['warnings']]);
+            return response()->json(['status' => $result['status'], 'receipt_id' => $receipt->id, 'warnings' => $result['warnings'],
+                'duplicate' => $result['duplicate'], 'original_receipt_id' => $result['original_receipt_id'] ?? null]);
         } catch (WebhookFailure $error) {
-            $receipt->update(['status' => 'error', 'error_code' => $error->errorCode, 'duration_ms' => $this->duration($start)]);
+            $receipt->refresh()->update(['status' => 'error', 'error_code' => $error->errorCode, 'duration_ms' => $this->duration($start)]);
 
             return $this->failure($error);
         } catch (Throwable $error) {
             // Never report the original exception: SQL bindings may include CRM values.
             Log::error('External webhook processing failed.', ['webhook_id' => $model->id, 'receipt_id' => $receipt->id, 'exception_type' => $error::class]);
-            $receipt->update(['status' => 'error', 'error_code' => 'internal_error', 'duration_ms' => $this->duration($start)]);
+            // An after-commit queue failure cannot undo the committed effects or their receipt.
+            $receipt->refresh();
+            if (! in_array($receipt->status, ['processed', 'ignored'], true)) {
+                $receipt->update(['status' => 'error', 'error_code' => 'internal_error', 'duration_ms' => $this->duration($start)]);
+            }
 
             return $this->failure(new WebhookFailure('internal_error', 'Não foi possível processar a requisição. Tente novamente.', 500));
         }

@@ -3,6 +3,7 @@
 use App\Jobs\ProcessFlowExecution;
 use App\Jobs\ReconcileAiSend;
 use App\Models\AgencyRegistrationReceipt;
+use App\Models\ExternalWebhookEvent;
 use App\Models\ExternalWebhookReceipt;
 use App\Models\FlowExecution;
 use App\Models\UazapiConnection;
@@ -36,6 +37,22 @@ Artisan::command('webhooks:prune-receipts', function () {
 })->purpose('Remove metadados de Webhooks externos com mais de 30 dias');
 
 Schedule::command('webhooks:prune-receipts')->daily()->withoutOverlapping();
+
+Artisan::command('webhooks:prune-events', function () {
+    $count = ExternalWebhookEvent::where('completed_at', '<', now()->subDays(config('external-webhooks.event_retention_days')))->delete();
+    $this->info("Chaves de eventos removidas: {$count}");
+})->purpose('Remove chaves de idempotência após a janela configurada');
+Schedule::command('webhooks:prune-events')->daily()->withoutOverlapping();
+
+Artisan::command('webhooks:recover-flows', function () {
+    // A queue outage after commit must not require replaying CRM effects or creating a new execution.
+    FlowExecution::where('trigger_source', 'webhook')->where('status', 'running')
+        ->where('updated_at', '<', now()->subMinute())
+        ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('flow_events')
+            ->whereColumn('flow_events.flow_execution_id', 'flow_executions.id')->where('event_type', '!=', 'started'))
+        ->eachById(fn ($execution) => ProcessFlowExecution::dispatch($execution->id));
+})->purpose('Reencaminha execuções de webhook que ainda não avançaram do início');
+Schedule::command('webhooks:recover-flows')->everyMinute()->withoutOverlapping();
 
 Artisan::command('agency-registrations:recover-emails', function () {
     $count = app(AccessEmailDelivery::class)->recover();

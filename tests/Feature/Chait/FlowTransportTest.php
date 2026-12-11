@@ -10,8 +10,10 @@ use App\Models\WorkspaceMembership;
 use App\Models\WorkspaceOpenAiIntegration;
 use App\Services\FlowAssistant\AssistantTools;
 use App\Services\FlowAssistant\DraftSessionService;
+use App\Services\Flows\AiActionService;
 use App\Services\Flows\FlowCapabilities;
 use App\Services\Flows\FlowEditLock;
+use App\Services\Flows\FlowGraphValidator;
 use App\Services\Flows\FlowTransport;
 use App\Services\Flows\FlowTransportContract;
 use App\Services\Flows\FlowTransportGuide;
@@ -264,7 +266,7 @@ test('transport exports media hints without private identifiers and resets only 
         ->and($ai['ai_expiry_action'])->toBe('end')->and($ai['ai_limit_action'])->toBe('human')->and($ai['ai_fields'][0]['allow_overwrite'])->toBeFalse()
         ->and($ai['ai_fields'][0]['field_id'])->toBe($field->id)->and($ai['ai_tags'][0]['tag_id'])->toBe($tag->id)->and($ai['ai_media'][0]['instruction'])->toBe('Envie quando solicitado.')
         ->and($ai['ai_media'][0]['title'])->toBe('Catálogo comercial')->and($ai['ai_fields'][0]['title'])->toBe('Interesse de compra');
-    $runtimeInstructions = app(\App\Services\Flows\AiActionService::class)->instructions($ai);
+    $runtimeInstructions = app(AiActionService::class)->instructions($ai);
     expect($runtimeInstructions)->toContain('Envie quando solicitado.')->not->toContain('Catálogo comercial', 'Interesse de compra');
     expect($asset->fresh())->toBeNull();
 });
@@ -336,3 +338,17 @@ test('message grouping intervals round trip through the portable flow format', f
     $document['nodes'][array_key_last($document['nodes'])]['data']['ai_grouping_seconds'] = 91;
     $this->postJson(transportUrl($f, '/import/validate'), transportInput($f, $document))->assertUnprocessable();
 });
+
+test('delay presence survives import export and normalization for each editor option', function (string $presence) {
+    $f = transportFixture();
+    $document = transportDocument();
+    $content = array_search('content', array_column($document['nodes'], 'type'), true);
+    $document['nodes'][$content]['data']['items'][] = ['id' => 'presence-delay', 'kind' => 'delay', 'seconds' => 5, 'presence' => $presence];
+    $this->actingAs($f['user'])->postJson(transportUrl($f, '/import'), transportInput($f, $document))->assertOk();
+    $flow = $f['flow']->fresh();
+    $export = app(FlowTransport::class)->export($flow, 'draft');
+    $exportedContent = collect($export['nodes'])->firstWhere('type', 'content');
+    expect(collect($exportedContent['data']['items'])->firstWhere('kind', 'delay')['presence'])->toBe($presence);
+    $graph = app(FlowGraphValidator::class)->normalize($flow->graph);
+    expect(collect(collect($graph['nodes'])->firstWhere('type', 'content')['data']['items'])->firstWhere('kind', 'delay')['presence'])->toBe($presence);
+})->with(['none', 'composing', 'recording']);

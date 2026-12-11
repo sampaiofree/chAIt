@@ -5,6 +5,7 @@ namespace App\Services\Flows;
 use App\Jobs\CleanupAiSession;
 use App\Jobs\ExpireFlowWait;
 use App\Jobs\ProcessFlowExecution;
+use App\Jobs\StopFlowPresence;
 use App\Models\AiSession;
 use App\Models\ContactCustomFieldValue;
 use App\Models\Flow;
@@ -113,17 +114,29 @@ class FlowRuntime
                 }
                 $item = $items[$index];
                 if ($item['kind'] === 'delay') {
-                    app(FlowExecutionManager::class)->locked($execution->workspace_id, $execution->uazapi_connection_id, $execution->contact_id, function () use ($execution, $index, $item): void {
+                    if ($this->isPaused($execution)) {
+                        $this->finish($execution, 'interrupted', 'Automação pausada.');
+
+                        return;
+                    }
+                    $reserved = app(FlowExecutionManager::class)->locked($execution->workspace_id, $execution->uazapi_connection_id, $execution->contact_id, function () use ($execution, $index, $item): bool {
                         $execution->refresh();
-                        if ($execution->status !== 'running') {
-                            return;
+                        if (! $this->canSend($execution) || (int) ($execution->context['item_index'] ?? 0) !== $index) {
+                            return false;
                         }
                         $context = $execution->context;
                         $context['item_index'] = $index + 1;
-                        $context['resume_at'] = now()->addSeconds((int) $item['seconds'])->toIso8601String();
+                        $context['resume_at'] = now()->addSeconds((int) $item['seconds'])->toISOString();
                         $execution->update(['context' => $context]);
+
+                        return true;
                     });
-                    ProcessFlowExecution::dispatch($execution->id)->delay((int) $item['seconds'])->afterCommit();
+                    if (! $reserved) {
+                        return;
+                    }
+                    $due = Carbon::parse($execution->context['resume_at']);
+                    ProcessFlowExecution::dispatch($execution->id)->delay($due)->afterCommit();
+                    app(FlowPresence::class)->begin($execution, 'delay:'.$execution->id.':'.$execution->current_node_id.':'.$index.':'.$due->toISOString(), $item['presence'] ?? 'none', $due);
 
                     return;
                 }
@@ -408,6 +421,7 @@ class FlowRuntime
                 'reason' => $reason, 'expires_at' => $expiresAt, 'created_at' => now(), 'updated_at' => now(),
             ]);
             app(FlowExecutionManager::class)->changed($context);
+            StopFlowPresence::dispatch($execution->id)->afterCommit();
         });
     }
 

@@ -100,6 +100,7 @@ type FlowItem = {
     button?: ContentButton;
     text?: ContactTemplate;
     seconds?: number;
+    presence?: 'none' | 'composing' | 'recording';
     asset_id?: number;
     media_type?: 'image' | 'video' | 'audio' | 'document';
     caption?: ContactTemplate;
@@ -1360,7 +1361,7 @@ function addContentItem(kind: FlowItem['kind']) {
             ? { text: '', button: { kind: 'url' as const, label: '', url: '' } }
             : {}),
         ...(kind === 'text' ? { text: '' } : {}),
-        ...(kind === 'delay' ? { seconds: 3 } : {}),
+        ...(kind === 'delay' ? { seconds: 3, presence: 'none' as const } : {}),
     });
     markDirty();
 }
@@ -2188,18 +2189,29 @@ onBeforeUnmount(() =>
                                 placeholder="Escreva sua mensagem…"
                                 @input="markDirty"
                             />
-                            <label
-                                v-else-if="item.kind === 'delay'"
-                                class="field-label"
-                                >Aguardar antes do próximo item
-                                <Input
-                                    v-model.number="item.seconds"
-                                    type="number"
-                                    min="3"
-                                    max="10"
-                                    @input="markDirty"
-                                />
-                            </label>
+                            <div v-else-if="item.kind === 'delay'">
+                                <label class="field-label">
+                                    Aguardar antes do próximo item
+                                    <Input
+                                        v-model.number="item.seconds"
+                                        type="number"
+                                        min="3"
+                                        max="10"
+                                        @input="markDirty"
+                                    />
+                                </label>
+                                <label class="field-label">
+                                    Mostrar no WhatsApp
+                                    <AppSelect
+                                        :model-value="item.presence ?? 'none'"
+                                        @update:model-value="(value) => { item.presence = value; markDirty(); }"
+                                    >
+                                        <option value="none">Nenhum indicador</option>
+                                        <option value="composing">Digitando...</option>
+                                        <option value="recording">Gravando áudio...</option>
+                                    </AppSelect>
+                                </label>
+                            </div>
                             <FlowContentButtonEditor
                                 v-else-if="item.kind === 'button'"
                                 :item="item"

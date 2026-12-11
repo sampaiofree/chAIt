@@ -38,6 +38,7 @@ type PreviewItem = {
     media_type?: string;
     caption?: ContactTemplate;
     seconds?: number;
+    presence?: 'none' | 'composing' | 'recording';
 };
 const props = defineProps<{
     catalog: FlowCatalog;
@@ -256,7 +257,7 @@ const exits = computed(() => [
                     >
                     <p class="action-preview">
                         <span class="preview-text"
-                            >Aguardar {{ duration(item.seconds ?? 3) }}</span
+                            >Aguardar {{ duration(item.seconds ?? 3) }}{{ item.presence === 'composing' ? ' · Digitando...' : item.presence === 'recording' ? ' · Gravando áudio...' : '' }}</span
                         >
                     </p></template
                 >

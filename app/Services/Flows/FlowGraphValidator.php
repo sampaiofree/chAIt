@@ -55,6 +55,9 @@ class FlowGraphValidator
             }
             if ($node['type'] === 'content') {
                 foreach ($node['data']['items'] ?? [] as $item) {
+                    if (($item['kind'] ?? '') === 'delay' && ! isset($item['seconds'])) {
+                        $this->invalid('graph.nodes.'.$node['id'].'.items', 'Configure o atraso de 3 a 10 segundos.');
+                    }
                     if (($item['kind'] ?? '') === 'button' && ($item['button']['kind'] ?? '') === 'reply') {
                         foreach ([$item['text'] ?? '', ...array_values($item['button'])] as $value) {
                             if (is_array($value)) {

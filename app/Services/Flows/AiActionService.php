@@ -232,6 +232,7 @@ class AiActionService
             return AiSessionState::current($session) ? 'already_attempted' : 'inactive';
         }
         $status = 'inactive';
+        $presenceToken = null;
         try {
             if (AiSessionState::current($session)) {
                 $execution = $session->execution;
@@ -243,6 +244,15 @@ class AiActionService
                     return $status;
                 }
                 try {
+                    if (FlowMedia::type($asset->mime_type) !== 'audio') {
+                        app(FlowPresence::class)->endSessionPhase($session);
+                    }
+                    if (FlowMedia::type($asset->mime_type) === 'audio') {
+                        $presenceToken = app(FlowPresence::class)->begin($execution, $trackId, 'recording', now()->addMilliseconds((int) ($budget->timeout(25) * 1000) + 3000), $session->id);
+                    }
+                    if (! AiSessionState::current($session)) {
+                        return $status;
+                    }
                     $message = $this->uazapi->sendMedia($execution->connection, $to, 'data:'.$asset->mime_type.';base64,'.base64_encode($bytes),
                         FlowMedia::type($asset->mime_type), null, $asset->original_name, $asset->mime_type, $trackId, $budget);
                     $status = app(AiMediaResult::class)->status($message);
@@ -271,6 +281,7 @@ class AiActionService
                 }
             }
         } finally {
+            app(FlowPresence::class)->end($session->execution, $presenceToken);
             DB::table('ai_session_media_attempts')->where('ai_session_id', $session->id)->where('asset_id', $assetId)->where('result', 'pending')
                 ->update(['result' => $status, 'updated_at' => now()]);
         }

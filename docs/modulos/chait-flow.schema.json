@@ -179,6 +179,14 @@
                                                     "maxLength": 64,
                                                     "minLength": 1
                                                 },
+                                                "presence": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "none",
+                                                        "composing",
+                                                        "recording"
+                                                    ]
+                                                },
                                                 "kind": {
                                                     "type": "string",
                                                     "enum": [

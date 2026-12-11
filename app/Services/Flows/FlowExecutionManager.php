@@ -4,6 +4,7 @@ namespace App\Services\Flows;
 
 use App\Events\AutomationContextChanged;
 use App\Jobs\ProcessFlowExecution;
+use App\Jobs\StopFlowPresence;
 use App\Models\AutomationContext;
 use App\Models\Contact;
 use App\Models\Flow;
@@ -113,6 +114,7 @@ class FlowExecutionManager
             }
             $execution->update(['status' => $status, 'finished_at' => now(), 'error_message' => $error, 'terminal_reason' => $reason]);
             $cleanup();
+            StopFlowPresence::dispatch($execution->id)->afterCommit();
             $context->update(['active_execution_id' => null]);
             $this->changed($context);
         });
