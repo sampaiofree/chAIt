@@ -17,6 +17,7 @@ use App\Services\Flows\FlowRuntime;
 use App\Services\Sequences\SequenceDefinitionService;
 use App\Services\Sequences\SequenceEnrollmentService;
 use App\Services\Sequences\SequenceScheduler;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -421,6 +422,7 @@ test('queued sends reconcile by tracking identifier even when the provider norma
     ]);
     $execution = app(FlowRuntime::class)->start($messageVersion, $contact->id, $thread->id, $connection, 'test');
     foreach (range(1, 3) as $attempt) {
+        Cache::forget('chat-provider:connection:'.$connection->id.':pace');
         app(FlowRuntime::class)->run($execution->id);
     }
     expect($execution->fresh()->status)->toBe('completed');

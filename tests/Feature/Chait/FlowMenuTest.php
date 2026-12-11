@@ -14,10 +14,16 @@ use App\Services\Flows\FlowInboundProcessor;
 use App\Services\Flows\FlowMenu;
 use App\Services\Flows\FlowMenuRuntime;
 use App\Services\Flows\FlowRuntime;
+use App\Services\Uazapi\UazapiGate;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Validation\ValidationException;
+
+beforeEach(function () {
+    // Isolate menu decisions from the latency-free provider fake. Real deferrals have runtime coverage.
+    $this->mock(UazapiGate::class)->shouldReceive('acquire')->andReturnUsing(fn () => fn () => null);
+});
 
 function menuFixture(string $format = 'numeric'): array
 {

@@ -21,6 +21,7 @@ use App\Services\Flows\FlowAutomationControl;
 use App\Services\Flows\FlowGraphValidator;
 use App\Services\Flows\FlowInboundProcessor;
 use App\Services\Flows\FlowRuntime;
+use App\Services\Uazapi\UazapiGate;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
@@ -29,6 +30,11 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+
+beforeEach(function () {
+    // Domain scenarios use immediate HTTP fakes; quota integration is exercised in ChatRuntime/LocalHistory.
+    $this->mock(UazapiGate::class)->shouldReceive('acquire')->andReturnUsing(fn () => fn () => null);
+});
 
 function aiGraph(array $data = []): array
 {

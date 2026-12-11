@@ -13,10 +13,14 @@ use App\Models\User;
 use App\Models\WorkspaceMembership;
 use App\Queue\Middleware\LowPriorityCapacity;
 use App\Services\Chat\ChatConnectionAccess;
+use App\Services\Chat\ChatHistory;
+use App\Services\Chat\ChatOperations;
 use App\Services\Chat\MessagePersistenceService;
 use App\Services\Chat\TransportContext;
 use App\Services\Contacts\LeadDeletion;
 use App\Services\Uazapi\UazapiClient;
+use App\Services\Uazapi\UazapiDeferredException;
+use App\Services\Uazapi\UazapiGate;
 use Illuminate\Bus\UniqueLock;
 use Illuminate\Contracts\Queue\Job;
 use Illuminate\Http\Client\ConnectionException;
@@ -232,6 +236,8 @@ it('reconciles an uncertain send by track id without ever sending it again', fun
         'id' => 'confirmed-record', 'messageid' => 'confirmed-wa', 'track_id' => 'pending-track',
         'chatid' => $f['thread']->external_chat_id, 'fromMe' => true, 'status' => 'Delivered',
     ]]])]);
+    Cache::forget('chat-provider:connection:'.$f['connection']->id.':pace');
+    Cache::forget('chat-provider:connection:'.$f['connection']->id.':human');
     app()->call([new ProcessChatOperation($operation->id), 'handle']);
     expect($operation->fresh()->status)->toBe('completed')->and(Message::count())->toBe(1)
         ->and(Message::sole()->lifecycle_status)->toBe('delivered')->and(Message::sole()->body)->toBe('pending body');
@@ -240,19 +246,129 @@ it('reconciles an uncertain send by track id without ever sending it again', fun
     Http::assertSent(fn ($request) => str_ends_with($request->url(), '/message/find') && $request['track_id'] === 'pending-track');
 });
 
-it('caps uncertain send reconciliation without converting it into a retry', function () {
+it('caps uncertain send reconciliation without converting it into a retry', function (int $code) {
     $f = localHistoryFixture();
     $operation = ChatOperation::create([
         'workspace_id' => $f['workspace']->id, 'thread_id' => $f['thread']->id, 'uazapi_connection_id' => $f['connection']->id,
         'kind' => 'send', 'status' => 'confirmation_pending', 'track_id' => 'unknown', 'expires_at' => now()->addHour(),
     ]);
-    Http::fake(['*/message/find' => Http::response(['messages' => []])]);
+    Http::fake(['*/message/find' => Http::response(['messages' => []], $code)]);
     foreach (range(1, 7) as $_) {
+        Cache::forget('chat-provider:connection:'.$f['connection']->id.':pace');
         app()->call([new ProcessChatOperation($operation->id), 'handle']);
     }
     expect($operation->fresh()->status)->toBe('confirmation_pending')->and($operation->fresh()->read_attempts)->toBe(5);
     Http::assertSentCount(5);
     Http::assertNotSent(fn ($request) => str_contains($request->url(), '/send/'));
+})->with([200, 400, 503]);
+
+it('limits direct calls in both realtime modes and leaves local reads available', function (bool $realtime) {
+    config(['chat.enabled' => $realtime]);
+    $f = localHistoryFixture();
+    app(TransportContext::class)->direct = true;
+    app(UazapiGate::class)->cooldown('connection:'.$f['connection']->id, 7);
+    expect(fn () => app(UazapiClient::class)->messages($f['connection'], $f['thread']->external_chat_id))
+        ->toThrow(UazapiDeferredException::class);
+    $this->actingAs($f['user'])->getJson(route('workspaces.conversations.messages', [$f['workspace'], $f['thread']]))->assertOk();
+    expect($f['connection']->fresh()->status)->toBe('connected');
+    Http::assertNothingSent();
+})->with([false, true]);
+
+it('reports an unsent direct message as deferred rather than uncertain', function () {
+    config(['chat.enabled' => false]);
+    $f = localHistoryFixture();
+    app(UazapiGate::class)->cooldown('connection:'.$f['connection']->id, 7);
+    $this->actingAs($f['user'])->postJson(route('workspaces.conversations.send', [$f['workspace'], $f['thread']]), ['text' => 'message', 'track_id' => 'deferred-track'])
+        ->assertStatus(429)->assertHeader('Retry-After', '7')->assertJsonPath('data.status', 'deferred');
+    expect(Message::sole()->lifecycle_status)->toBe('deferred');
+    expect(ChatOperation::count())->toBe(0);
+    Http::assertNothingSent();
+});
+
+it('reuses pending operations after quota deferral without duplicating sends in either mode', function (bool $realtime) {
+    config(['chat.enabled' => $realtime]);
+    $f = localHistoryFixture();
+    $operation = app(ChatOperations::class)->create($f['thread'], $f['user']->id, 'send', ['text' => 'message', 'track_id' => 'queued-track']);
+    $bucket = 'connection:'.$f['connection']->id;
+    app(UazapiGate::class)->cooldown($bucket, 7);
+    app()->call([new ProcessChatOperation($operation->id), 'handle']);
+    expect($operation->fresh()->status)->toBe('pending')->and($operation->fresh()->read_attempts)->toBe(0);
+    Http::assertNothingSent();
+    Cache::forget('chat-provider:'.$bucket.':cooldown');
+    Http::fake(['*/send/text' => Http::response(['id' => 'provider-send', 'status' => 'sent'])]);
+    app()->call([new ProcessChatOperation($operation->id), 'handle']);
+    app()->call([new ProcessChatOperation($operation->id), 'handle']);
+    expect($operation->fresh()->status)->toBe('completed')->and(Message::sole()->lifecycle_status)->toBe('sent');
+    Http::assertSentCount(1);
+})->with([false, true]);
+
+it('does not consume confirmation attempts while quota blocks a provider read', function () {
+    $f = localHistoryFixture();
+    $operation = ChatOperation::create(['workspace_id' => $f['workspace']->id, 'thread_id' => $f['thread']->id,
+        'uazapi_connection_id' => $f['connection']->id, 'kind' => 'reconcile', 'status' => 'confirmation_pending',
+        'track_id' => 'uncertain', 'expires_at' => now()->addHour()]);
+    app(UazapiGate::class)->cooldown('connection:'.$f['connection']->id, 7);
+    app()->call([new ProcessChatOperation($operation->id), 'handle']);
+    expect($operation->fresh()->read_attempts)->toBe(0)->and($operation->fresh()->status)->toBe('confirmation_pending');
+    Http::assertNothingSent();
+});
+
+it('recovers media after a temporary provider error without losing local history', function () {
+    config(['chat.enabled' => false]);
+    $f = localHistoryFixture();
+    app(MessagePersistenceService::class)->store($f['thread'], ['id' => 'local-image', 'messageType' => 'image']);
+    Http::fake([
+        '*/message/find' => Http::response(['messages' => [['id' => 'local-image', 'chatid' => $f['thread']->external_chat_id]]]),
+        '*/message/download' => Http::sequence()->push([], 503)->push(['fileURL' => 'https://cdn.test/recovered.jpg']),
+    ]);
+    $url = route('workspaces.conversations.media', [$f['workspace'], $f['thread'], 'local-image']);
+    $this->actingAs($f['user'])->getJson($url)->assertStatus(429);
+    Cache::forget('chat-provider:connection:'.$f['connection']->id.':pace');
+    $this->getJson($url)->assertStatus(503)->assertJsonPath('data.status', 'deferred');
+    expect(Message::count())->toBe(1);
+    Cache::forget('chat-provider:connection:'.$f['connection']->id.':pace');
+    $this->getJson($url)->assertOk()->assertJsonPath('data.url', 'https://cdn.test/recovered.jpg');
+    Http::assertSentCount(3);
+});
+
+it('distinguishes an empty local history from pending completed limited and failed syncs', function (bool $realtime) {
+    config(['chat.enabled' => $realtime, 'chat.history_sync_limit' => 2]);
+    $f = localHistoryFixture();
+    $url = route('workspaces.conversations.messages', [$f['workspace'], $f['thread']]);
+    $this->actingAs($f['user'])->getJson($url)->assertOk()->assertJsonCount(0, 'data')->assertJsonPath('history_sync_status', 'not_requested');
+    $this->getJson($url.'?sync=1')->assertOk()->assertJsonPath('history_sync_status', 'pending');
+    $job = new SyncChatHistory($f['thread']->id, $f['workspace']->id, $f['connection']->id, $f['user']->id, now()->timestamp);
+    Http::fake(['*/message/find' => Http::sequence()->push(['messages' => []])->push(['messages' => [
+        ['id' => 'recent-1', 'chatid' => $f['thread']->external_chat_id, 'text' => 'one'],
+        ['id' => 'recent-2', 'chatid' => $f['thread']->external_chat_id, 'text' => 'two'],
+    ]])->push([], 400)]);
+    app()->call([$job, 'handle']);
+    $this->getJson($url)->assertOk()->assertJsonCount(0, 'data')->assertJsonPath('history_sync_status', 'synced')->assertJsonPath('history_limited', false);
+    if ($realtime) {
+        Event::assertDispatched(ChatUpdate::class, fn ($event) => $event->broadcastWith()['type'] === 'history.sync_status');
+        Event::assertNotDispatched(ChatUpdate::class, fn ($event) => $event->broadcastWith()['type'] === 'history.synced');
+    }
+    Cache::forget('chat-provider:connection:'.$f['connection']->id.':pace');
+    app()->call([$job, 'handle']);
+    $this->getJson($url)->assertOk()->assertJsonCount(2, 'data')->assertJsonPath('history_limited', true)->assertJsonPath('next_cursor', null);
+    Cache::forget('chat-provider:connection:'.$f['connection']->id.':pace');
+    app()->call([$job, 'handle']);
+    $this->getJson($url)->assertOk()->assertJsonCount(2, 'data')->assertJsonPath('history_sync_status', 'failed')->assertJsonPath('history_limited', true);
+})->with([false, true]);
+
+it('reports disabled disconnected and expired syncs without fetching the provider', function () {
+    $f = localHistoryFixture();
+    $history = app(ChatHistory::class);
+    $history->requestSync($f['thread'], $f['user']->id);
+    $this->travel(181)->seconds();
+    expect($history->page($f['thread'])['history_sync_status'])->toBe('failed');
+    config(['chat.history_sync_enabled' => false]);
+    expect($history->page($f['thread'])['history_sync_status'])->toBe('disabled');
+    config(['chat.history_sync_enabled' => true]);
+    $f['connection']->update(['status' => 'disconnected']);
+    $f['thread']->unsetRelation('uazapiConnection');
+    expect($history->page($f['thread'])['history_sync_status'])->toBe('disconnected');
+    Http::assertNothingSent();
 });
 
 it('uses a shared global limit and releases a worker instead of waiting', function () {
@@ -366,7 +482,7 @@ it('batches 100 new messages and publishes only one history notification per aut
     foreach (Event::dispatched(ChatUpdate::class) as [$event]) {
         expect($event->broadcastWith())->toBe([
             'type' => 'history.synced', 'workspace_id' => $f['workspace']->id,
-            'thread_id' => $f['thread']->id, 'data' => [],
+            'thread_id' => $f['thread']->id, 'data' => ['history_sync_status' => 'synced', 'history_limited' => true],
         ]);
     }
     Queue::assertNothingPushed();
@@ -467,7 +583,8 @@ it('rolls back every history write and publishes nothing if a batch fails', func
     $lease = Cache::lock('chat-history-workspace:'.$f['workspace']->id.':0', 90);
     expect($lease->get())->toBeTrue();
     $lease->release();
-    Event::assertNotDispatched(ChatUpdate::class);
+    Event::assertNotDispatched(ChatUpdate::class, fn ($event) => $event->broadcastWith()['type'] === 'history.synced');
+    Event::assertDispatched(ChatUpdate::class, fn ($event) => $event->broadcastWith()['type'] === 'history.sync_status' && $event->broadcastWith()['data']['history_sync_status'] === 'failed');
 });
 
 it('does not restore pre-reset history or touch another tenant with reused identities', function () {
@@ -491,4 +608,96 @@ it('does not restore pre-reset history or touch another tenant with reused ident
     expect(Message::count())->toBe(2)->and($foreign->fresh()->getAttributes())->toBe($before)
         ->and(Message::where('thread_id', $f['thread']->id)->sole()->body)->toBe('current');
     Event::assertDispatchedTimes(ChatUpdate::class, 1);
+});
+
+it('reconciles loaded history including backfills between pages in one read request', function () {
+    $f = localHistoryFixture();
+    $store = app(MessagePersistenceService::class);
+    $base = now()->startOfSecond()->subHours(6);
+    $items = array_map(fn ($id) => ['id' => 'window-'.$id, 'chatid' => $f['thread']->external_chat_id,
+        'text' => 'body '.$id, 'messageTimestamp' => $base->copy()->addMinutes($id)->getTimestampMs()], range(1, 120));
+    foreach (array_chunk($items, 100) as $batch) {
+        $store->storeHistory($f['thread'], $batch);
+    }
+    $url = route('workspaces.conversations.messages', [$f['workspace'], $f['thread']]);
+    $this->actingAs($f['user']);
+    $first = $this->getJson($url)->assertOk()->assertJsonCount(50, 'data');
+    $second = $this->getJson($url.'?cursor='.urlencode($first->json('next_cursor')))->assertOk()->assertJsonCount(50, 'data');
+    $store->storeHistory($f['thread'], [
+        ['id' => 'between-pages', 'chatid' => $f['thread']->external_chat_id, 'text' => 'recovered inside', 'messageTimestamp' => $base->copy()->addMinutes(70)->addSeconds(30)->getTimestampMs()],
+        ['id' => 'older-than-window', 'chatid' => $f['thread']->external_chat_id, 'text' => 'recovered older', 'messageTimestamp' => $base->copy()->addMinutes(10)->addSeconds(30)->getTimestampMs()],
+        ['id' => 'latest-window', 'chatid' => $f['thread']->external_chat_id, 'text' => 'latest', 'messageTimestamp' => $base->copy()->addMinutes(121)->getTimestampMs()],
+        ['id' => 'window-40', 'chatid' => $f['thread']->external_chat_id, 'text' => 'edited existing'],
+    ]);
+    $before = $f['thread']->fresh()->getAttributes();
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    $refresh = $this->getJson($url.'?window_cursor='.urlencode($second->json('window_cursor')))->assertOk()->assertJsonCount(102, 'data')->assertJsonPath('window_shifted', false);
+    $queries = collect(DB::getQueryLog())->pluck('query');
+    DB::disableQueryLog();
+    DB::flushQueryLog();
+    expect($queries->filter(fn ($sql) => str_contains($sql, 'from "messages"')))->toHaveCount(2)
+        ->and($queries->filter(fn ($sql) => preg_match('/^(insert into|update|delete from) "messages"/', $sql)))->toBeEmpty()
+        ->and($refresh->json('next_cursor'))->toBe($second->json('window_cursor'))
+        ->and(collect($refresh->json('data'))->pluck('id'))->toContain('between-pages', 'latest-window')
+        ->and(collect($refresh->json('data'))->firstWhere('id', 'window-40')['text'])->toBe('edited existing');
+    $older = $this->getJson($url.'?cursor='.urlencode($refresh->json('next_cursor')))->assertOk()->assertJsonCount(21, 'data')->assertJsonPath('next_cursor', null);
+    $ids = collect([...$refresh->json('data'), ...$older->json('data')])->pluck('id');
+    expect($ids->unique())->toHaveCount(123)->and($ids)->toContain('older-than-window')
+        ->and($f['thread']->fresh()->getAttributes())->toBe($before);
+    Http::assertNothingSent();
+    Queue::assertNothingPushed();
+});
+
+it('tops up a short refreshed window and reopens pagination after history was exhausted', function () {
+    $f = localHistoryFixture();
+    $store = app(MessagePersistenceService::class);
+    $base = now()->startOfSecond()->subHours(2);
+    $items = array_map(fn ($id) => ['id' => 'short-'.$id, 'chatid' => $f['thread']->external_chat_id,
+        'text' => 'body '.$id, 'messageTimestamp' => $base->copy()->addMinutes($id)->getTimestampMs()], range(1, 100));
+    $store->storeHistory($f['thread'], array_slice($items, -10));
+    $url = route('workspaces.conversations.messages', [$f['workspace'], $f['thread']]);
+    $initial = $this->actingAs($f['user'])->getJson($url)->assertOk()->assertJsonCount(10, 'data')->assertJsonPath('next_cursor', null);
+    expect($initial->json('window_cursor'))->toBeString();
+    $store->storeHistory($f['thread'], $items);
+    $refresh = $this->getJson($url.'?window_cursor='.urlencode($initial->json('window_cursor')))->assertOk()->assertJsonCount(50, 'data');
+    expect($refresh->json('next_cursor'))->toBeString();
+    $older = $this->getJson($url.'?cursor='.urlencode($refresh->json('next_cursor')))->assertOk()->assertJsonCount(50, 'data')->assertJsonPath('next_cursor', null);
+    expect(collect([...$refresh->json('data'), ...$older->json('data')])->unique('id'))->toHaveCount(100);
+    Http::assertNothingSent();
+});
+
+it('bounds reconciliation to 1000 messages while preserving the older end of the displayed window', function () {
+    $f = localHistoryFixture();
+    $base = now()->startOfSecond()->subDay();
+    $items = array_map(fn ($id) => ['workspace_id' => $f['workspace']->id, 'thread_id' => $f['thread']->id,
+        'uazapi_connection_id' => $f['connection']->id, 'external_message_id' => 'bounded-'.$id,
+        'direction' => 'inbound', 'message_type' => 'text', 'lifecycle_status' => 'sent', 'body' => 'body '.$id,
+        'sent_at' => $base->copy()->addSeconds($id)->toDateTimeString()], range(1, 1100));
+    Message::insert($items);
+    $cursor = base64_encode(json_encode(['at' => $base->copy()->addSecond()->format('Y-m-d H:i:s.u'), 'id' => Message::where('external_message_id', 'bounded-1')->value('id')]));
+    $response = $this->actingAs($f['user'])->getJson(route('workspaces.conversations.messages', [$f['workspace'], $f['thread']]).'?window_cursor='.urlencode($cursor))
+        ->assertOk()->assertJsonCount(1000, 'data')->assertJsonPath('window_shifted', true)->assertJsonPath('next_cursor', null)
+        ->assertJsonPath('data.0.id', 'bounded-1')->assertJsonPath('data.999.id', 'bounded-1000');
+    expect($response->json('window_cursor'))->toBe($cursor);
+    Http::assertNothingSent();
+});
+
+it('validates window cursors and retains workspace isolation during reconciliation', function () {
+    $f = localHistoryFixture();
+    $other = localHistoryFixture();
+    $store = app(MessagePersistenceService::class);
+    $store->store($f['thread'], ['id' => 'local', 'text' => 'local']);
+    $store->store($other['thread'], ['id' => 'private', 'text' => 'private']);
+    $url = route('workspaces.conversations.messages', [$f['workspace'], $f['thread']]);
+    $initial = $this->actingAs($f['user'])->getJson($url)->assertOk();
+    $cursor = urlencode($initial->json('window_cursor'));
+    $this->getJson($url.'?window_cursor=invalid')->assertUnprocessable();
+    $this->getJson($url.'?window_cursor='.$cursor.'&cursor='.$cursor)->assertUnprocessable();
+    $this->getJson($url.'?window_cursor='.$cursor.'&track_id=track')->assertUnprocessable();
+    $this->getJson($url.'?window_cursor='.$cursor)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', 'local');
+    Queue::assertNotPushed(SyncChatHistory::class);
+    $this->getJson($url.'?window_cursor='.$cursor.'&sync=1')->assertOk()->assertJsonCount(1, 'data');
+    Queue::assertPushed(SyncChatHistory::class, 1);
+    Http::assertNothingSent();
 });

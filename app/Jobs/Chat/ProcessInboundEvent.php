@@ -131,7 +131,7 @@ class ProcessInboundEvent implements ShouldQueue
                         $serialized = $stored ? $persistence->serialize($stored, $thread) : app(UazapiChatController::class)->transientMessage($message, $connection->workspace, $thread);
                         $publisher->send($connection->workspace_id, 'message.received', $serialized, $thread->id);
                         if ($fromMe) {
-                            app(WhatsAppHumanControl::class)->handle($thread, $message);
+                            app(WhatsAppHumanControl::class)->handle($thread, $message, $stored);
                         } else {
                             $flows->handle($connection, $thread, $message, $inbox->id);
                         }

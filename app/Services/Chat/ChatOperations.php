@@ -33,17 +33,22 @@ class ChatOperations
         return $operation;
     }
 
-    public function transport(UazapiConnection $connection, string $kind, array $payload): array
+    public function transport(UazapiConnection $connection, string $kind, array $payload, ?FlowExecution $execution = null): array
     {
-        $executionId = app(TransportContext::class)->executionId;
+        $deferredDirect = $execution !== null;
+        $executionId = $execution?->id ?? app(TransportContext::class)->executionId;
         if (! $executionId) {
             throw new \RuntimeException('Transport requires an execution context.');
         }
         $track = $payload['track_id'] ?? (string) Str::uuid();
-        $execution = FlowExecution::findOrFail($executionId);
+        $execution ??= FlowExecution::findOrFail($executionId);
+        abort_unless($execution->workspace_id === $connection->workspace_id && $execution->uazapi_connection_id === $connection->id, 404);
         $operation = ChatOperation::firstOrCreate(['uazapi_connection_id' => $connection->id, 'track_id' => $track, 'kind' => 'transport'], [
             'status' => 'pending', 'workspace_id' => $connection->workspace_id, 'thread_id' => $execution->thread_id, 'flow_execution_id' => $executionId, 'payload' => ['transport' => $kind, ...$payload], 'expires_at' => now()->addHours(config('chat.temporary_hours')),
         ]);
+        if ($deferredDirect && $operation->wasRecentlyCreated) {
+            app(MessagePersistenceService::class)->sent($connection, $payload['to'], ['track_id' => $track, 'status' => 'queued']);
+        }
         $this->dispatch($operation);
 
         return ['status' => 'queued', 'track_id' => $track];

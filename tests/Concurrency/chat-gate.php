@@ -14,7 +14,8 @@ $app->make(Kernel::class)->bootstrap();
 if (! $app->environment('testing') || config('database.connections.pgsql.database') !== 'chait_test') {
     throw new RuntimeException('Requires APP_ENV=testing and chait_test.');
 }
-config(['cache.default' => 'redis']);
+// Keep the spacing assertion longer than PHP child startup, without sleeping in a worker.
+config(['cache.default' => 'redis', 'chat.requests_per_second' => 1]);
 $bucket = $argv[2] ?? 'connection:concurrency-test-'.bin2hex(random_bytes(12));
 if (! preg_match('/^connection:concurrency-test-[a-f0-9]{24}$/D', $bucket)) {
     throw new RuntimeException('Unsafe test bucket.');

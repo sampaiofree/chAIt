@@ -5,6 +5,7 @@ namespace App\Jobs\Chat;
 use App\Models\Thread;
 use App\Models\User;
 use App\Queue\Middleware\LowPriorityCapacity;
+use App\Services\Chat\ChatHistory;
 use App\Services\Chat\ChatPublisher;
 use App\Services\Chat\MessagePersistenceService;
 use App\Services\Chat\TransportContext;
@@ -67,19 +68,28 @@ class SyncChatHistory implements ShouldBeUnique, ShouldQueue
         }
         $context = app(TransportContext::class);
         $context->background = true;
+        $history = app(ChatHistory::class);
         try {
             // HTTP happens outside database transactions and never creates domain entities.
             $response = $client->messages($thread->uazapiConnection, $thread->external_chat_id, interactive: false, limit: max(1, min(100, config('chat.history_sync_limit', 100))));
             $items = $response['messages'] ?? $response['data'] ?? $response['items'] ?? (array_is_list($response) ? $response : []);
             $items = array_slice(is_array($items) ? $items : [], 0, max(1, min(100, config('chat.history_sync_limit', 100))));
-            if ($persistence->storeHistory($thread, $items)) {
-                app(ChatPublisher::class)->send($this->workspaceId, 'history.synced', [], $thread->id);
+            $previous = $history->syncState($thread);
+            $changed = $persistence->storeHistory($thread, $items);
+            $history->recordSync($thread, 'synced', count($items) >= max(1, min(100, config('chat.history_sync_limit', 100))));
+            $state = $history->syncState($thread);
+            if ($changed) {
+                app(ChatPublisher::class)->send($this->workspaceId, 'history.synced', $state, $thread->id);
+            } elseif ($previous !== $state) {
+                app(ChatPublisher::class)->send($this->workspaceId, 'history.sync_status', $state, $thread->id, $this->userId);
             }
             Cache::add('chat-history-syncs:'.$this->workspaceId, 0, 3600);
             Cache::increment('chat-history-syncs:'.$this->workspaceId);
         } catch (UazapiDeferredException $error) {
             $this->release($error->reason === 'read_error' ? 30 : max(3, $error->delay));
         } catch (\Throwable) {
+            $history->recordSync($thread, 'failed');
+            app(ChatPublisher::class)->send($this->workspaceId, 'history.sync_status', $history->syncState($thread), $thread->id, $this->userId);
             Cache::add('chat-history-failures:'.$this->workspaceId, 0, 3600);
             Cache::increment('chat-history-failures:'.$this->workspaceId);
         } finally {

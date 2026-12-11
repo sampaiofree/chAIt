@@ -34,35 +34,32 @@ class UazapiClient
     {
         $bucket = $connection ? 'connection:'.$connection->id : 'admin:'.hash('sha256', (string) config('services.uazapi.base_url'));
         $started = hrtime(true);
-        $limited = config('chat.enabled') || app(TransportContext::class)->background;
-        $release = $limited ? app(UazapiGate::class)->acquire($bucket, $interactive) : fn () => null;
+        $release = app(UazapiGate::class)->acquire($bucket, $interactive);
         try {
             $request = $this->request($connection, $budget, $timeout);
             $response = $method === 'get' ? $request->get($path, $payload ?? []) : $request->post($path, $payload);
-            if ($limited && $response->status() === 429) {
+            if ($response->status() === 429) {
                 $retryAfter = trim((string) $response->header('Retry-After'));
                 $seconds = ctype_digit($retryAfter) ? (int) $retryAfter : (strtotime($retryAfter) ?: now()->timestamp) - now()->timestamp;
                 $delay = max(1, $seconds);
                 app(UazapiGate::class)->cooldown($bucket, $delay);
                 throw new UazapiDeferredException($delay, 'provider_limit');
             }
-            if ($limited && $read && $response->serverError()) {
+            if ($read && $response->serverError()) {
                 throw new UazapiDeferredException(1, 'read_error');
             }
 
             return $response;
         } catch (ConnectionException $error) {
-            if ($read && $limited) {
+            if ($read) {
                 throw new UazapiDeferredException(1, 'read_error');
             }
             throw new RuntimeException('provider_transport_unknown');
         } finally {
             $release();
-            if (config('chat.enabled')) {
-                try {
-                    Cache::put('chat-provider:'.$bucket.':latency_ms', (int) ((hrtime(true) - $started) / 1000000), 3600);
-                } catch (\Throwable) { /* Optional telemetry must not change a transport result. */
-                }
+            try {
+                Cache::put('chat-provider:'.$bucket.':latency_ms', (int) ((hrtime(true) - $started) / 1000000), 3600);
+            } catch (\Throwable) { /* Optional telemetry must not change a transport result. */
             }
         }
     }
@@ -234,6 +231,9 @@ class UazapiClient
             $result = $send();
         } catch (UazapiDeferredException $error) {
             // Quota deferrals occur before transport and remain eligible for the existing retry path.
+            if (! app(TransportContext::class)->direct) {
+                $persistence->sent($connection, $to, [...$intent, 'status' => 'deferred']);
+            }
             throw $error;
         } catch (\Throwable $error) {
             $stored = $persistence->sent($connection, $to, [...$intent, 'status' => $error instanceof UazapiRejectedException ? 'failed' : 'confirmation_pending']);

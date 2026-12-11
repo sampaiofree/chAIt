@@ -12,7 +12,9 @@ use App\Models\FlowExecution;
 use App\Models\FlowMessageBatch;
 use App\Models\UazapiInbox;
 use App\Models\WorkspaceOpenAiIntegration;
+use App\Services\Chat\ChatOperations;
 use App\Services\Uazapi\UazapiClient;
+use App\Services\Uazapi\UazapiDeferredException;
 use App\Services\Uazapi\UazapiRejectedException;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
@@ -119,6 +121,14 @@ class AiSessionService
                 }
                 try {
                     $inbound = $this->inbound->input($session, $messageId, $key, $budget, $batchInput ?? ($inboxId ? UazapiInbox::find($inboxId)?->payload : null));
+                } catch (UazapiDeferredException $error) {
+                    // No input was consumed. Keep legacy single-message turns eligible for retry.
+                    if ($batchId === null) {
+                        DB::table('ai_session_inputs')->where('ai_session_id', $session->id)->where('provider_message_id', $messageId)->delete();
+                        ProcessAiTurn::dispatch($sessionId, $messageId, $inboxId)->delay(max(1, $error->delay));
+                    }
+
+                    return;
                 } catch (AiTurnLimitException $exception) {
                     throw $exception;
                 } catch (UnsupportedAiMediaException) {
@@ -424,6 +434,9 @@ class AiSessionService
         }
         try {
             $message = $this->uazapi->sendText($execution->connection, $execution->thread->external_chat_id ?: $execution->contact->phone, $text, $trackId, $budget);
+        } catch (UazapiDeferredException) {
+            app(ChatOperations::class)->transport($execution->connection, 'text', ['to' => $execution->thread->external_chat_id ?: $execution->contact->phone, 'text' => $text, 'track_id' => $trackId], $execution);
+            throw new PendingAiTransport;
         } catch (UazapiRejectedException $exception) {
             if ($exception->status !== 408) {
                 $this->settleSend($session, $trackId, 'transport_rejected');

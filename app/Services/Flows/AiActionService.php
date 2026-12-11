@@ -11,6 +11,7 @@ use App\Models\FlowExecution;
 use App\Models\Tag;
 use App\Services\Chat\ChatOperations;
 use App\Services\Uazapi\UazapiClient;
+use App\Services\Uazapi\UazapiDeferredException;
 use App\Services\Uazapi\UazapiRejectedException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -240,6 +241,9 @@ class AiActionService
                     $message = $this->uazapi->sendMedia($execution->connection, $to, 'data:'.$asset->mime_type.';base64,'.base64_encode($bytes),
                         FlowMedia::type($asset->mime_type), null, $asset->original_name, $asset->mime_type, $trackId, $budget);
                     $status = $this->mediaResult($message);
+                } catch (UazapiDeferredException) {
+                    app(ChatOperations::class)->transport($execution->connection, 'asset', ['asset_id' => $asset->id, 'to' => $to, 'media_type' => FlowMedia::type($asset->mime_type), 'track_id' => $trackId], $execution);
+                    $status = 'pending';
                 } catch (AiTurnLimitException $exception) {
                     $status = 'uncertain';
                     throw $exception;

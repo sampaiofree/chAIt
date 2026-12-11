@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { providerFetch } from '@/lib/providerFetch';
 import AppNotice from '@/components/AppNotice.vue';
 import AppLoading from '@/components/AppLoading.vue';
 import {
@@ -129,6 +130,7 @@ type Message = {
     duration_seconds?: number | null;
     media_unavailable?: boolean;
     media_loading?: boolean;
+    media_error?: boolean;
 };
 const page = usePage<any>();
 const { dialog, alert, confirm, finish } = useAppDialog();
@@ -271,6 +273,31 @@ const workspaceTags = computed(
         }[],
 );
 const historyLimited = ref(false);
+const olderHistoryError = ref(false);
+const historySyncStatus = ref('not_requested');
+let historySyncTimer: ReturnType<typeof setTimeout> | undefined;
+function applyHistoryState(state: {
+    history_sync_status?: string;
+    history_limited?: boolean;
+}) {
+    historyLimited.value = !!state.history_limited;
+    historySyncStatus.value = state.history_sync_status || 'not_requested';
+    clearTimeout(historySyncTimer);
+    if (historySyncStatus.value === 'pending') {
+        historySyncTimer = setTimeout(() => {
+            historySyncStatus.value = 'failed';
+        }, 180000);
+    }
+}
+const emptyHistoryMessage = computed(() => {
+    if (historySyncStatus.value === 'pending')
+        return 'Buscando mensagens recentes…';
+    if (historySyncStatus.value === 'synced')
+        return 'Nenhuma mensagem disponível nesta consulta. O histórico anterior pode não estar disponível.';
+    if (historySyncStatus.value === 'disconnected')
+        return 'Nenhuma mensagem armazenada nesta conversa. Conecte o WhatsApp para buscar mensagens recentes.';
+    return 'Ainda não há mensagens armazenadas nesta conversa.';
+});
 const historyNextCursor = ref<string | null>(null);
 const loadingOlder = ref(false);
 const messagesElement = ref<HTMLElement | null>(null);
@@ -444,8 +471,10 @@ const renewedMedia = new Set<string>();
 const loadingMedia = new Set<string>();
 const mediaCache = new Map<
     string,
-    { url: string | null; unavailable: boolean }
+    { url: string | null; unavailable: boolean; retryAt?: number }
 >();
+const visibleImages = new Set<string>();
+const imageQueue = new Map<string, Message>();
 const contactForm = reactive({
     display_name: '',
     email: '',
@@ -456,6 +485,13 @@ let listTimer = 0;
 let historyWindowShifted = false;
 let renderedThreadId: number | null = null;
 let historyGeneration = 0;
+let historyEpoch = 0;
+let historyWindowCursor: string | null = null;
+let historyRead: Promise<void> | null = null;
+let historyRefresh: Promise<void> | null = null;
+let historySyncPending = false;
+let restoringHistoryPosition = false;
+const historyRefreshing = ref(false);
 let lastReadAttempt: string | null = null;
 const csrf = () =>
     document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')
@@ -478,7 +514,7 @@ async function api(path: string, init: RequestInit = {}) {
         throw new Error(
             'O tempo real está indisponível. Aguarde a conexão antes de iniciar uma operação.',
         );
-    const response = await fetch(path, {
+    const response = await providerFetch(path, {
         ...init,
         headers,
         credentials: 'same-origin',
@@ -599,7 +635,7 @@ async function loadThreads(append = false) {
             !threads.value.some((item) => item.id === selected.value?.id) &&
             result.selected_thread?.id !== selected.value.id
         ) {
-            historyGeneration++;
+            resetHistoryRequests();
             forgetConversation(selected.value.id);
             void clearChatCache();
         }
@@ -631,8 +667,98 @@ async function loadThreads(append = false) {
         }
     }
 }
-async function loadHistory(sync = false, fromSync = false) {
-    if (historyWindowShifted && !sync) return;
+function resetHistoryRequests() {
+    historyEpoch++;
+    historyGeneration++;
+    historyRead = null;
+    historyRefresh = null;
+    historySyncPending = false;
+    historyWindowCursor = null;
+    historyRefreshing.value = false;
+    restoringHistoryPosition = false;
+    loadingOlder.value = false;
+}
+async function queueHistoryRead(work: () => Promise<void>) {
+    const epoch = historyEpoch;
+    const previous = historyRead;
+    const request = (async () => {
+        await previous;
+        if (epoch === historyEpoch) await work();
+    })();
+    historyRead = request;
+    try {
+        await request;
+    } finally {
+        if (historyRead === request) historyRead = null;
+    }
+}
+function refreshSyncedHistory() {
+    historySyncPending = true;
+    if (historyRefresh) return;
+    const epoch = historyEpoch;
+    historyRefresh = queueHistoryRead(async () => {
+        historySyncPending = false;
+        historyRefreshing.value = true;
+        if (selected.value) liveMessages.delete(selected.value.id);
+        try {
+            await readHistory(false, true);
+        } finally {
+            if (epoch === historyEpoch) historyRefreshing.value = false;
+        }
+    }).finally(() => {
+        if (epoch !== historyEpoch) return;
+        historyRefresh = null;
+        if (historySyncPending) refreshSyncedHistory();
+    });
+}
+function loadHistory(sync = false) {
+    return queueHistoryRead(() => readHistory(sync));
+}
+function captureHistoryPosition() {
+    const element = messagesElement.value;
+    if (!element) return null;
+    const bounds = element.getBoundingClientRect();
+    const row = Array.from(
+        element.querySelectorAll<HTMLElement>('[data-message-id]'),
+    ).find((item) => {
+        const rect = item.getBoundingClientRect();
+        return rect.bottom > bounds.top && rect.top < bounds.bottom;
+    });
+    return row
+        ? {
+              id: row.dataset.messageId,
+              top: row.getBoundingClientRect().top - bounds.top,
+          }
+        : null;
+}
+async function preserveHistoryPosition(
+    anchor: ReturnType<typeof captureHistoryPosition>,
+) {
+    const epoch = historyEpoch;
+    restoringHistoryPosition = true;
+    await nextTick();
+    if (epoch !== historyEpoch) return;
+    const element = messagesElement.value;
+    const row =
+        element &&
+        anchor &&
+        Array.from(
+            element.querySelectorAll<HTMLElement>('[data-message-id]'),
+        ).find((item) => item.dataset.messageId === anchor.id);
+    if (element && row && anchor)
+        element.scrollTop +=
+            row.getBoundingClientRect().top -
+            element.getBoundingClientRect().top -
+            anchor.top;
+    // Programmatic restoration must not acknowledge unread messages through the scroll handler.
+    requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+            if (epoch === historyEpoch) restoringHistoryPosition = false;
+        }),
+    );
+}
+async function readHistory(sync = false, fromSync = false) {
+    if (historyWindowShifted && !sync && !fromSync) return;
     if (!selected.value) return;
     const generation = ++historyGeneration;
     const target = selected.value;
@@ -641,13 +767,19 @@ async function loadHistory(sync = false, fromSync = false) {
     const initial = renderedThreadId !== target.id;
     historyError.value = false;
     if (initial) {
+        applyHistoryState({});
+        olderHistoryError.value = false;
         historyLoading.value = true;
         historyError.value = false;
     }
     const key = cacheKey(`history:${target.id}`);
     let completed = false;
-    void cacheGet<{ data: Message[]; next_cursor: string | null }>(key).then(
-        async (cached) => {
+    if (!fromSync)
+        await cacheGet<{
+            data: Message[];
+            next_cursor: string | null;
+            window_cursor?: string | null;
+        }>(key).then(async (cached) => {
             if (
                 !cached ||
                 completed ||
@@ -658,7 +790,10 @@ async function loadHistory(sync = false, fromSync = false) {
                 return;
             messages.value = mergeChatMessages(cached.data, messages.value);
             renderedThreadId = target.id;
-            historyNextCursor.value = cached.next_cursor;
+            if (initial) {
+                historyNextCursor.value = cached.next_cursor;
+                historyWindowCursor = cached.window_cursor ?? null;
+            }
             historyLoading.value = false;
             await nextTick();
             if (
@@ -666,11 +801,20 @@ async function loadHistory(sync = false, fromSync = false) {
                 generation === historyGeneration
             )
                 restoreHistoryPosition();
-        },
-    );
+        });
+    if (
+        generation !== historyGeneration ||
+        selected.value?.id !== target.id ||
+        workspace.value.id !== workspaceId
+    )
+        return;
     try {
+        const params = new URLSearchParams();
+        if (sync) params.set('sync', '1');
+        if ((fromSync || initial) && historyWindowCursor)
+            params.set('window_cursor', historyWindowCursor);
         const history = await api(
-            `${root()}/conversations/${target.id}/messages${sync ? '?sync=1' : ''}`,
+            `${root()}/conversations/${target.id}/messages${params.size ? '?' + params : ''}`,
         );
         if (
             workspace.value.id !== workspaceId ||
@@ -678,15 +822,15 @@ async function loadHistory(sync = false, fromSync = false) {
         )
             return;
         completed = true;
-        void cachePut(key, {
-            data: (history.data as Message[])
-                .slice(-100)
-                .map(
+        if (history.data.length <= 100)
+            void cachePut(key, {
+                data: (history.data as Message[]).map(
                     ({ media_url, object_url, media_loading, ...message }) =>
                         message,
                 ),
-            next_cursor: history.next_cursor ?? null,
-        });
+                next_cursor: history.next_cursor ?? null,
+                window_cursor: history.window_cursor ?? null,
+            });
         const pendingForThread = pendingMedia.value.filter(
             (message: any) =>
                 message.thread_id === target.id && message.track_id,
@@ -712,7 +856,13 @@ async function loadHistory(sync = false, fromSync = false) {
         )
             return;
         const available = mergeChatMessages<Message>(
-            renderedThreadId === target.id ? messages.value : [],
+            // A complete interval also removes aliases merged by the history job.
+            // Pending sends are restored below; concurrent live events are merged here.
+            !fromSync &&
+                !params.has('window_cursor') &&
+                renderedThreadId === target.id
+                ? messages.value
+                : [],
             [
                 ...history.data,
                 ...(realtimeEnabled ? liveMessages.get(target.id) || [] : []),
@@ -730,6 +880,7 @@ async function loadHistory(sync = false, fromSync = false) {
             if (cached) {
                 message.media_url = cached.url;
                 message.media_unavailable = cached.unavailable;
+                message.media_error = !!cached.retryAt;
             }
             message.media_loading = loadingMedia.has(
                 message.media_endpoint || '',
@@ -752,7 +903,7 @@ async function loadHistory(sync = false, fromSync = false) {
                     message.is_image ||= pending.is_image;
                 }
             } else if (
-                ['failed', 'canceled', 'cancelled'].includes(
+                ['failed', 'canceled', 'cancelled', 'deferred'].includes(
                     message.status || '',
                 )
             ) {
@@ -791,6 +942,7 @@ async function loadHistory(sync = false, fromSync = false) {
                 (message) => `${message.track_id || ''}:${message.id}`,
             ),
         );
+        const anchor = fromSync ? captureHistoryPosition() : null;
         messages.value = [
             ...available,
             ...optimistic.filter(
@@ -802,6 +954,15 @@ async function loadHistory(sync = false, fromSync = false) {
                     ) && !known.has(`${message.track_id || ''}:${message.id}`),
             ),
         ];
+        if (
+            fromSync &&
+            (history.window_shifted || messages.value.length > 1000)
+        ) {
+            historyWindowShifted = true;
+            isAtLatest.value = false;
+            hasNewMessages.value = true;
+            messages.value = messages.value.slice(0, 1000);
+        }
         if (!fromSync)
             historyReadVersion.value = Number.isInteger(history.read_version)
                 ? history.read_version
@@ -821,18 +982,13 @@ async function loadHistory(sync = false, fromSync = false) {
         )
             hasNewMessages.value = true;
         renderedThreadId = target.id;
-        historyLimited.value = !!history.history_limited;
-        if (initial) historyNextCursor.value = history.next_cursor ?? null;
-        await nextTick();
-        for (const message of messages.value.filter(
-            (item) =>
-                isImage(item) &&
-                !item.media_unavailable &&
-                !item.media_url &&
-                item.media_endpoint,
-        )) {
-            void renewMedia(message, false);
+        applyHistoryState(history);
+        if (initial || fromSync) {
+            historyNextCursor.value = history.next_cursor ?? null;
+            historyWindowCursor = history.window_cursor ?? null;
         }
+        if (fromSync) await preserveHistoryPosition(anchor);
+        else await nextTick();
         if (!fromSync) {
             if (initial) restoreHistoryPosition();
             else if (shouldFollow) scrollToLatest();
@@ -870,28 +1026,36 @@ async function loadHistory(sync = false, fromSync = false) {
     }
 }
 async function loadOlderMessages() {
-    if (
-        !selected.value ||
-        historyNextCursor.value === null ||
-        loadingOlder.value
-    )
-        return;
+    if (loadingOlder.value) return;
+    const epoch = historyEpoch;
+    loadingOlder.value = true;
+    try {
+        await queueHistoryRead(readOlderMessages);
+    } finally {
+        if (epoch === historyEpoch) loadingOlder.value = false;
+    }
+}
+async function readOlderMessages() {
+    if (!selected.value || historyNextCursor.value === null) return;
     const targetId = selected.value.id;
     const workspaceId = workspace.value.id;
+    const generation = historyGeneration;
     const cursor = historyNextCursor.value;
     const element = messagesElement.value;
     const previousHeight = element?.scrollHeight ?? 0;
-    loadingOlder.value = true;
     try {
         const history = await api(
             `${root()}/conversations/${targetId}/messages?cursor=${encodeURIComponent(cursor)}`,
         );
         if (
             selected.value?.id !== targetId ||
-            workspace.value.id !== workspaceId
+            workspace.value.id !== workspaceId ||
+            generation !== historyGeneration
         )
             return;
         const combined = mergeChatMessages(messages.value, history.data || []);
+        olderHistoryError.value = false;
+        applyHistoryState(history);
         if (combined.length > 1000) {
             historyWindowShifted = true;
             isAtLatest.value = false;
@@ -899,12 +1063,12 @@ async function loadOlderMessages() {
         }
         messages.value = combined.slice(0, 1000);
         historyNextCursor.value = history.next_cursor ?? null;
+        historyWindowCursor = history.window_cursor ?? null;
         await nextTick();
         if (element) element.scrollTop += element.scrollHeight - previousHeight;
     } catch {
-        if (selected.value?.id === targetId) historyLimited.value = true;
-    } finally {
-        loadingOlder.value = false;
+        if (selected.value?.id === targetId && generation === historyGeneration)
+            olderHistoryError.value = true;
     }
 }
 function restoreHistoryPosition() {
@@ -925,6 +1089,7 @@ function restoreHistoryPosition() {
     scrollToLatest();
 }
 function updateLatestPosition() {
+    if (restoringHistoryPosition || historyRefreshing.value) return;
     const element = messagesElement.value;
     if (!element) return;
     isAtLatest.value =
@@ -947,6 +1112,9 @@ function updateLatestPosition() {
 function scrollToLatest() {
     if (historyWindowShifted) {
         historyWindowShifted = false;
+        historyWindowCursor = null;
+        if (selected.value)
+            forgetChatCache(cacheKey(`history:${selected.value.id}`));
         messages.value = [];
         renderedThreadId = null;
         void loadHistory(false)
@@ -1079,7 +1247,7 @@ async function sendMessage(event?: Event) {
             method: 'POST',
             body: JSON.stringify({
                 text,
-                ...(realtimeEnabled ? { track_id: trackId } : {}),
+                track_id: trackId,
             }),
         });
         if (workspace.value.id !== workspaceId) return;
@@ -1365,7 +1533,7 @@ function forgetConversation(id: number) {
     }
     threads.value = threads.value.filter((thread) => thread.id !== id);
     if (selected.value?.id === id) {
-        historyGeneration++;
+        resetHistoryRequests();
         liveStatuses.clear();
         draft.value = '';
         selected.value = null;
@@ -1378,7 +1546,7 @@ function invalidateChatAccess() {
     if (accessInvalidated) return;
     accessInvalidated = true;
     chatAllowed.value = false;
-    historyGeneration++;
+    resetHistoryRequests();
     searchGeneration++;
     listAbort?.abort();
     pendingMedia.value.forEach(revokeObjectUrl);
@@ -1396,12 +1564,17 @@ function receiveChat(event: ChatUpdate) {
         invalidateChatAccess();
         return;
     }
+    if (event.type === 'history.sync_status') {
+        if (event.thread_id === selected.value?.id)
+            applyHistoryState(event.data);
+        return;
+    }
     if (event.type === 'history.synced') {
         if (event.thread_id) {
             forgetChatCache(cacheKey(`history:${event.thread_id}`));
             if (event.thread_id === selected.value?.id) {
-                liveMessages.delete(event.thread_id);
-                void loadHistory(false, true);
+                applyHistoryState(event.data);
+                refreshSyncedHistory();
             }
         }
         return;
@@ -1418,7 +1591,7 @@ function receiveChat(event: ChatUpdate) {
         return;
     }
     if (event.type === 'conversation.removed') {
-        historyGeneration++;
+        resetHistoryRequests();
         searchGeneration++;
         listAbort?.abort();
         forgetConversation(event.data.id);
@@ -1514,8 +1687,11 @@ function receiveChat(event: ChatUpdate) {
                     message.status || '',
                 )
             )
-                existing.sending_status =
-                    message.status === 'failed' ? 'failed' : 'sent';
+                existing.sending_status = ['failed', 'deferred'].includes(
+                    message.status || '',
+                )
+                    ? 'failed'
+                    : 'sent';
             existing.media_url ||= localUrl;
         } else
             messages.value = mergeChatMessages(messages.value, [message]).slice(
@@ -1571,6 +1747,7 @@ function onListScroll(event: Event) {
         void loadMoreChats();
 }
 function choose(thread: Thread, openMobile = true) {
+    resetHistoryRequests();
     historyWindowShifted = false;
     renderedThreadId = null;
     pendingThreadId.value = null;
@@ -1653,7 +1830,7 @@ function releasePending(trackId: string) {
 }
 function rememberMedia(
     key: string,
-    value: { url: string | null; unavailable: boolean },
+    value: { url: string | null; unavailable: boolean; retryAt?: number },
 ) {
     mediaCache.delete(key);
     mediaCache.set(key, value);
@@ -1674,11 +1851,20 @@ async function renewMedia(message: Message, renewal = true) {
         }
         return;
     }
-    if (loadingMedia.has(key)) return;
+    if (
+        loadingMedia.has(key) ||
+        (mediaCache.get(key)?.retryAt || 0) > Date.now()
+    )
+        return;
+    if (!renewal) renewedMedia.delete(key);
     if (renewal && renewedMedia.has(key)) {
-        message.media_unavailable = true;
+        message.media_error = true;
         message.media_url = null;
-        rememberMedia(key, { url: null, unavailable: true });
+        rememberMedia(key, {
+            url: null,
+            unavailable: false,
+            retryAt: Date.now() + 5000,
+        });
         return;
     }
     if (renewal) renewedMedia.add(key);
@@ -1693,9 +1879,18 @@ async function renewMedia(message: Message, renewal = true) {
             url: result.data.url || null,
             unavailable: !result.data.url,
         });
-    } catch {
+    } catch (error: any) {
         if (stillVisible())
-            rememberMedia(key, { url: null, unavailable: true });
+            rememberMedia(
+                key,
+                error.status === 410
+                    ? { url: null, unavailable: true }
+                    : {
+                          url: null,
+                          unavailable: false,
+                          retryAt: Date.now() + 5000,
+                      },
+            );
     } finally {
         loadingMedia.delete(key);
         // Polling may have replaced the object while the download was running.
@@ -1705,11 +1900,83 @@ async function renewMedia(message: Message, renewal = true) {
         ]) {
             const cached = mediaCache.get(key);
             item.media_url = cached?.url || null;
-            item.media_unavailable = cached?.unavailable ?? true;
+            item.media_unavailable = cached?.unavailable ?? false;
+            item.media_error = !!cached?.retryAt;
             item.media_loading = false;
         }
     }
 }
+function queueImage(message: Message | null) {
+    const key = message?.media_endpoint;
+    if (
+        !message ||
+        !key ||
+        message.media_url ||
+        message.media_unavailable ||
+        message.media_error ||
+        loadingMedia.has(key)
+    )
+        return;
+    imageQueue.set(key, message);
+    drainImages();
+}
+function drainImages() {
+    while (loadingMedia.size < 2 && imageQueue.size) {
+        const [key, message] = imageQueue.entries().next().value!;
+        imageQueue.delete(key);
+        if (!visibleImages.has(key)) continue;
+        void renewMedia(message, false).finally(drainImages);
+    }
+}
+const vMedia: Directive<HTMLElement, Message | null> = {
+    mounted(element, binding) {
+        if (!binding.value?.media_endpoint) return;
+        (element as any).__mediaMessage = binding.value;
+        const observer = new IntersectionObserver(
+            ([entry]) => {
+                const message = (element as any)
+                    .__mediaMessage as Message | null;
+                if (!message?.media_endpoint) return;
+                const key = message.media_endpoint!;
+                (element as any).__mediaVisible = entry.isIntersecting;
+                if (entry.isIntersecting) {
+                    visibleImages.add(key);
+                    queueImage(message);
+                } else {
+                    visibleImages.delete(key);
+                    imageQueue.delete(key);
+                }
+            },
+            { root: messagesElement.value, rootMargin: '160px' },
+        );
+        observer.observe(element);
+        (element as any).__mediaObserver = observer;
+    },
+    updated(element, binding) {
+        const previous = (element as any).__mediaMessage as Message | undefined;
+        if (
+            previous?.media_endpoint !== binding.value?.media_endpoint &&
+            previous?.media_endpoint
+        ) {
+            visibleImages.delete(previous.media_endpoint);
+            imageQueue.delete(previous.media_endpoint);
+        }
+        (element as any).__mediaMessage = binding.value;
+        if ((element as any).__mediaVisible && binding.value?.media_endpoint) {
+            visibleImages.add(binding.value.media_endpoint);
+            queueImage(binding.value);
+        }
+    },
+    unmounted(element) {
+        const key = ((element as any).__mediaMessage as Message | undefined)
+            ?.media_endpoint;
+        if (key) {
+            visibleImages.delete(key);
+            imageQueue.delete(key);
+        }
+        (element as any).__mediaObserver?.disconnect();
+    },
+};
 function isAudio(message: Message) {
     return !!message.is_audio || /audio|ptt/i.test(message.type);
 }
@@ -1933,6 +2200,7 @@ async function startConversationFlow(flowId: number) {
 watch(
     () => workspace.value.id,
     () => {
+        resetHistoryRequests();
         for (const id of Object.keys(contactAvatars))
             delete contactAvatars[Number(id)];
         avatarLoaded.clear();
@@ -1958,6 +2226,8 @@ watch(
         searchGeneration++;
         renewedMedia.clear();
         mediaCache.clear();
+        imageQueue.clear();
+        visibleImages.clear();
         void refreshConnection();
         void loadThreads();
     },
@@ -2120,6 +2390,7 @@ watch(
     { deep: true, flush: 'sync' },
 );
 onUnmounted(() => {
+    clearTimeout(historySyncTimer);
     document.removeEventListener('pointerdown', recordActivity);
     document.removeEventListener('keydown', recordActivity);
     clearInterval(accessTimer);
@@ -2130,6 +2401,8 @@ onUnmounted(() => {
     window.clearInterval(statusTimer);
     window.clearInterval(listTimer);
     pendingMedia.value.forEach(revokeObjectUrl);
+    imageQueue.clear();
+    visibleImages.clear();
     clearTimeout(searchTimer);
     listAbort?.abort();
     realtime?.close();
@@ -2426,7 +2699,10 @@ onUnmounted(() => {
                             </button>
                         </div>
                     </header>
-                    <p class="retention">Histórico salvo nesta conversa.</p>
+                    <p class="retention">
+                        Histórico salvo nesta conversa. Mensagens anteriores
+                        podem não estar disponíveis.
+                    </p>
                     <div
                         ref="messagesElement"
                         class="messages"
@@ -2436,7 +2712,7 @@ onUnmounted(() => {
                             v-if="historyNextCursor !== null"
                             type="button"
                             variant="secondary"
-                            :disabled="loadingOlder"
+                            :disabled="loadingOlder || historyRefreshing"
                             @click="loadOlderMessages"
                             >{{
                                 loadingOlder
@@ -2454,16 +2730,36 @@ onUnmounted(() => {
                                 Tentar novamente
                             </button>
                         </AppNotice>
-                        <AppNotice v-else-if="historyLimited" variant="warning">
+                        <AppNotice
+                            v-else-if="olderHistoryError"
+                            variant="warning"
+                        >
                             Não foi possível carregar as mensagens anteriores.
                             Tente novamente.
                         </AppNotice>
                         <p v-else-if="!messages.length" class="no-messages">
-                            As mensagens desta conversa aparecerão aqui.
+                            {{ emptyHistoryMessage }}
                         </p>
+                        <AppNotice v-if="historyLimited" variant="warning"
+                            >A sincronização recuperou um trecho limitado de
+                            mensagens recentes. O histórico anterior pode estar
+                            incompleto.</AppNotice
+                        >
+                        <AppNotice
+                            v-if="historySyncStatus === 'failed'"
+                            variant="warning"
+                        >
+                            Não foi possível atualizar as mensagens recentes. O
+                            histórico salvo continua disponível.
+                            <button type="button" @click="loadHistory(true)">
+                                Tentar atualizar
+                            </button>
+                        </AppNotice>
                         <div
                             v-for="message in messages"
                             :key="message.id"
+                            v-media="isImage(message) ? message : null"
+                            :data-message-id="message.id"
                             class="message-row"
                             :class="message.from_me ? 'mine' : 'theirs'"
                         >
@@ -2509,7 +2805,9 @@ onUnmounted(() => {
                                         {{
                                             message.media_loading
                                                 ? 'Carregando áudio…'
-                                                : 'Carregar áudio'
+                                                : message.media_error
+                                                  ? 'Tentar carregar áudio'
+                                                  : 'Carregar áudio'
                                         }}
                                     </AppButton>
                                 </div>
@@ -2528,14 +2826,27 @@ onUnmounted(() => {
                                         @error="renewMedia(message)"
                                     />
                                 </button>
-                                <p
-                                    v-else-if="
-                                        isImage(message) &&
-                                        message.media_unavailable
-                                    "
+                                <div
+                                    v-else-if="isImage(message)"
+                                    class="image-placeholder"
                                 >
-                                    Arquivo indisponível.
-                                </p>
+                                    <span v-if="message.media_unavailable"
+                                        >Arquivo indisponível.</span
+                                    >
+                                    <AppButton
+                                        v-else-if="message.media_error"
+                                        type="button"
+                                        variant="secondary"
+                                        @click="renewMedia(message, false)"
+                                    >
+                                        Tentar carregar imagem
+                                    </AppButton>
+                                    <span v-else>{{
+                                        message.media_loading
+                                            ? 'Carregando imagem…'
+                                            : 'Imagem'
+                                    }}</span>
+                                </div>
                                 <AppButton
                                     v-else-if="
                                         message.media_endpoint &&
@@ -2556,7 +2867,9 @@ onUnmounted(() => {
                                     >{{
                                         message.media_loading
                                             ? 'Carregando…'
-                                            : 'Carregar anexo'
+                                            : message.media_error
+                                              ? 'Tentar carregar anexo'
+                                              : 'Carregar anexo'
                                     }}</AppButton
                                 >
                                 <p v-else-if="message.media_unavailable">
@@ -2571,6 +2884,10 @@ onUnmounted(() => {
                                 >
                                 <p v-if="message.caption || message.text">
                                     {{ message.caption || message.text }}
+                                </p>
+                                <p v-if="message.media_error" role="status">
+                                    Falha temporária. Aguarde alguns segundos e
+                                    tente novamente.
                                 </p>
                                 <small
                                     >{{ messageDate(message.timestamp)
@@ -4272,6 +4589,12 @@ onUnmounted(() => {
     background: transparent;
     cursor: zoom-in;
     max-width: min(100%, 360px);
+}
+.image-placeholder {
+    width: min(240px, 100%);
+    min-height: 160px;
+    display: grid;
+    place-items: center;
 }
 .image-preview img {
     display: block;

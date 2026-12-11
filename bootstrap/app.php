@@ -6,6 +6,7 @@ use App\Http\Middleware\HandleAppearance;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\ResolveTenant;
 use App\Http\Middleware\TrackWorkspaceActivity;
+use App\Services\Uazapi\UazapiDeferredException;
 use Illuminate\Auth\Middleware\Authorize;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Contracts\Session\Middleware\AuthenticatesSessions;
@@ -71,5 +72,12 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        //
+        $exceptions->render(function (UazapiDeferredException $error, Request $request) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => 'O provedor está ocupado. Aguarde e tente novamente.',
+                    'data' => ['status' => 'deferred', 'retry_after' => max(1, $error->delay)],
+                ], $error->reason === 'read_error' ? 503 : 429)->header('Retry-After', max(1, $error->delay));
+            }
+        });
     })->create();

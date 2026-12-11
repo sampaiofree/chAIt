@@ -227,10 +227,20 @@ class ProcessChatOperation implements ShouldQueue
         if (! $operation->track_id || $operation->read_attempts >= 5) {
             return;
         }
-        $operation->increment('read_attempts');
         $operation->update(['status' => 'confirmation_pending', 'dispatched_at' => now()]);
         // This branch only reads. An uncertain send can never enter the send branch again.
-        $response = $client->messages($thread->uazapiConnection, $thread->external_chat_id, trackId: $operation->track_id, restrictToChat: true, interactive: false);
+        try {
+            $response = $client->messages($thread->uazapiConnection, $thread->external_chat_id, trackId: $operation->track_id, restrictToChat: true, interactive: false);
+        } catch (UazapiDeferredException $error) {
+            if ($error->reason === 'read_error') {
+                $operation->increment('read_attempts');
+            }
+            throw $error;
+        } catch (\Throwable $error) {
+            $operation->increment('read_attempts');
+            throw $error;
+        }
+        $operation->increment('read_attempts');
         $items = $response['messages'] ?? $response['data'] ?? $response['items'] ?? [];
         foreach ($items as $item) {
             if (! is_array($item) || ($item['track_id'] ?? $item['trackId'] ?? null) !== $operation->track_id

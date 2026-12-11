@@ -1,0 +1,53 @@
+{
+  "date": "2026-12-11",
+  "base_commit": "355c23833b5019621a2f430e0d9688caef5ccb86",
+  "scope": "Local stabilization cycle. Existing pagination changes preserved. Fake external providers only.",
+  "steps": [
+    "Pagination validated",
+    "Conservative message origin classification; hash command preserved",
+    "Shared provider gate in both realtime modes, bounded explicit deferral retries and existing queued transport fallback",
+    "Viewport image loading with two concurrent searches and controlled recovery",
+    "Local history and recent-sync states separated"
+  ],
+  "scheduler": {
+    "changed": false,
+    "reason": "No representative metrics justify an active-workspace index."
+  },
+  "validation": {
+    "php": {
+      "command": "php -d memory_limit=512M vendor/bin/pest --compact",
+      "tests": 976,
+      "assertions": 5604,
+      "passed": true
+    },
+    "frontend": {
+      "command": "npm run test:voice",
+      "tests": 42,
+      "passed": true
+    },
+    "browser": {
+      "command": "CHAIT_BROWSER_REALTIME=true CHAIT_BROWSER_PORT=8896 npx playwright test tests/Browser/chat-realtime.spec.ts",
+      "tests": 35,
+      "passed": true
+    },
+    "types": {
+      "command": "npm run types:check",
+      "passed": true
+    },
+    "build": {
+      "command": "npm run build",
+      "passed": true
+    },
+    "redis_concurrency": {
+      "command": "APP_ENV=testing php tests/Concurrency/chat-gate.php",
+      "passed": true,
+      "scope": "Random test keys; two processes; no global flush or real HTTP."
+    }
+  },
+  "next": [
+    "Homologation with the contracted UAZAPI version",
+    "Representative load tests"
+  ],
+  "deployment_performed": false,
+  "new_migrations": 0
+}

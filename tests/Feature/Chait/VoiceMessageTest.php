@@ -201,6 +201,12 @@ test('provider rejections fail while uncertain responses remain pending without 
     $result = $this->actingAs($user)->postJson(route('workspaces.conversations.send', [$workspace, $thread]), [
         'file' => voiceFixture(), 'media_type' => 'voice', 'track_id' => $track,
     ]);
+    if ($status === 429) {
+        $result->assertStatus(429)->assertJsonPath('data.status', 'deferred')->assertHeader('Retry-After');
+        expect($attempts)->toBe(1)->and(DB::table('messages')->value('lifecycle_status'))->toBe('deferred');
+
+        return;
+    }
     $result->assertStatus($pending ? 202 : (in_array($status, [413, 415, 429]) ? $status : 422))
         ->assertJsonPath('data.status', $pending ? 'confirmation_pending' : 'failed')
         ->assertJsonPath('data.track_id', $track)->assertDontSee('private');
@@ -273,10 +279,14 @@ test('audio history normalizes received and sent voice and downloads authorized 
         ->assertJsonPath('data.0.is_voice', true)->assertJsonPath('data.0.duration_seconds', 3)
         ->assertJsonPath('data.0.from_me', false)->assertJsonPath('data.0.track_id', $track);
     $this->getJson(route('workspaces.conversations.media', [$workspace, $thread, 'audio-1']))
+        ->assertStatus(429)->assertJsonPath('data.status', 'deferred');
+    Cache::forget('chat-provider:connection:'.$connection->id.':pace');
+    $this->getJson(route('workspaces.conversations.media', [$workspace, $thread, 'audio-1']))
         ->assertOk()->assertJsonPath('data.url', 'https://cdn.test/voice.mp3');
     Http::assertSent(fn (ClientRequest $request) => str_ends_with($request->url(), '/message/download')
         && $request['generate_mp3'] === true && $request['return_base64'] === false && $request['transcribe'] === false);
     $foreign = true;
+    Cache::forget('chat-provider:connection:'.$connection->id.':pace');
     $this->getJson(route('workspaces.conversations.media', [$workspace, $thread, 'audio-1']))->assertNotFound();
     expect(Http::recorded(fn (ClientRequest $request) => str_ends_with($request->url(), '/message/download'))->count())->toBe(1);
 });

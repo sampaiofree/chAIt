@@ -1,0 +1,134 @@
+{
+  "date": "2026-12-10",
+  "timezone": "America/Sao_Paulo",
+  "scope": "Continuidade da paginação após history.synced, com revalidação limitada do intervalo já exibido.",
+  "implementation": {
+    "files": [
+      "app/Http/Controllers/Workspace/UazapiChatController.php (somente history: validação e encaminhamento de window_cursor)",
+      "app/Services/Chat/ChatHistory.php",
+      "resources/js/pages/dashboard.vue",
+      "tests/Browser/chat-realtime.spec.ts",
+      "tests/Feature/Chait/LocalHistoryTest.php"
+    ],
+    "persistence_batch_changed_by_this_task": false,
+    "sync_job_changed_by_this_task": false,
+    "regular_page_size": 50,
+    "max_reconciled_messages": 1000,
+    "http_requests_per_interval_refresh": 1,
+    "message_select_queries_per_interval_refresh": 2,
+    "note": "A revalidação consulta o intervalo completo em uma requisição local limitada. Reaproveita o estado da conversa, as chaves DOM, o cache de mídia e os envios pendentes. Não percorre cursores em cascata nem solicita nova sincronização externa.",
+    "coalescing": "Notificações pendentes durante uma paginação geram uma revalidação. Novas notificações durante a própria revalidação geram, em conjunto, uma leitura posterior para não perder mudanças posteriores ao snapshot.",
+    "cache": "Reaberturas com cache usam o limite do intervalo em memória. O retorno explícito às mensagens recentes limpa esse limite para consultar a primeira página atual."
+  },
+  "browser": {
+    "command": "CHAIT_BROWSER_REALTIME=true npx playwright test tests/Browser/chat-realtime.spec.ts",
+    "passed": 29,
+    "failed": 0,
+    "duration_seconds": 27.1,
+    "isolation": "Schema temporário exclusivo criado e removido pelo harness de navegador existente.",
+    "covered": [
+      "Conversa vazia recebe 100 mensagens: primeira página com 50 e continuação acessível.",
+      "Histórico com menos de 50 mensagens passa a ter paginação.",
+      "Mensagens recuperadas entre três páginas já carregadas aparecem após uma única requisição de revalidação.",
+      "Continuação sem lacunas ou duplicidades após inserções dentro e fora do intervalo exibido.",
+      "Posição da mensagem de referência preservada com tolerância inferior a 2 pixels.",
+      "Histórico com múltiplas páginas antes esgotado volta a permitir carregar mensagens antigas.",
+      "Sincronização aguarda uma página pendente e agrupa dez notificações em uma revalidação.",
+      "Dez notificações durante uma revalidação geram somente uma leitura posterior.",
+      "Mensagens ao vivo recebidas durante a leitura sobrevivem ao snapshot.",
+      "Troca de conversa descarta respostas antigas e cancela revalidações pendentes.",
+      "Retorno à mesma conversa descarta páginas solicitadas na visita anterior.",
+      "Reabertura com cache de múltiplas páginas revalida o intervalo em uma requisição.",
+      "Janela permanece limitada a 1000 mensagens; retorno às recentes consulta uma página atual sem loop.",
+      "Aliases de recibos consolidados no backend deixam de aparecer como mensagens duplicadas.",
+      "Atualização passiva não marca mensagens como lidas nem recarrega a lista de conversas."
+    ]
+  },
+  "backend_history_pest": {
+    "command": "php -d memory_limit=512M vendor/bin/pest --compact tests/Feature/Chait/LocalHistoryTest.php",
+    "initial_run": {
+      "passed": 31,
+      "failed": 0,
+      "assertions": 327,
+      "duration_seconds": 3
+    },
+    "note": "Executado antes dos últimos ajustes de cache e da inclusão de asserções sobre abertura explícita com sync=1. A confirmação final da leitura foi feita separadamente em schema isolado devido à execução paralela confirmada pelo usuário."
+  },
+  "final_isolated_read_integration": {
+    "status": "passed",
+    "assertions": 12,
+    "isolation": "Schema chait_browser_<UUID> exclusivo, com guardas de APP_ENV=testing, PostgreSQL chait_test e DB_URL vazio. Schema removido ao concluir. Nenhuma edição em tests/TestCase.php.",
+    "harness": "Script temporário que inicializou a aplicação real, aplicou as migrations no schema exclusivo e chamou ChatHistory::page com dados persistidos.",
+    "covered": [
+      "histórico vazio",
+      "histórico curto esgotado",
+      "retomada da paginação",
+      "segunda página",
+      "inserção entre páginas",
+      "duas consultas SQL de mensagens",
+      "ausência de gravações durante a leitura",
+      "continuidade e unicidade de 121 mensagens",
+      "intervalo com paginação esgotada",
+      "nova mensagem anterior ao intervalo",
+      "acesso à mensagem anterior recém-recuperada",
+      "limite de 1000 mensagens preservando a extremidade antiga"
+    ],
+    "provider_http_requests": 0,
+    "queued_jobs": 0
+  },
+  "frontend": {
+    "command": "npm run test:voice",
+    "passed": 39,
+    "failed": 0,
+    "note": "Resultado da execução desta tarefa. Novos testes de outra tarefa foram adicionados posteriormente ao workspace compartilhado."
+  },
+  "build": {
+    "command": "npm run build",
+    "status": "passed"
+  },
+  "typescript": {
+    "command": "npm run types:check",
+    "status": "passed"
+  },
+  "style": {
+    "prettier_dashboard": "Passou após formatar os ajustes de paginação. No último check, o arquivo compartilhado já havia recebido novas edições paralelas e passou a apresentar aviso de formatação; essas edições foram preservadas.",
+    "eslint_browser_test": "passed",
+    "pint_history_reader_and_tests": "Reader e bloco de testes adicionado por esta tarefa passaram. O arquivo LocalHistoryTest.php completo recebeu novos testes de outra tarefa durante a validação e atualmente apresenta pendências de estilo fora do bloco de paginação.",
+    "git_diff_check": "passed"
+  },
+  "complete_backend_suite": {
+    "command": "php -d memory_limit=512M vendor/bin/pest --compact",
+    "earlier_run": {
+      "passed": 947,
+      "failed": 0,
+      "assertions": 5441,
+      "duration_seconds": 74.85
+    },
+    "latest_shared_database_run": {
+      "passed": 901,
+      "failed": 46,
+      "assertions": 5131,
+      "duration_seconds": 93.11,
+      "accepted_as_final_validation": false,
+      "observed_errors": [
+        "relation tenants does not exist",
+        "human-control assertions in files being edited by another task"
+      ],
+      "context": "O usuário confirmou outra tarefa em execução. Foram observadas alterações paralelas fora deste escopo, inclusive no mesmo controller. A execução anterior passou; a última execução não estabelece a validade da versão final do workspace compartilhado."
+    },
+    "final_status": "Repetir a suíte completa após encerrar as alterações paralelas e liberar o banco compartilhado."
+  },
+  "shared_workspace": {
+    "concurrent_task_confirmed_by_user": true,
+    "note": "O diff atual também contém alterações de outra tarefa. Foram preservadas, inclusive hunks adicionais em UazapiChatController.php, dashboard.vue e LocalHistoryTest.php. A atribuição de escopo deste registro é por comportamento/hunk, não pelo arquivo completo.",
+    "isolated_pest_retest": "O harness padrão exige schema public. As tentativas com um harness temporário não iniciaram a suíte com sucesso e não são contadas como testes aprovados. Em seu lugar, a leitura real da aplicação foi validada com 12 verificações em schema exclusivo, além dos testes de navegador isolados.",
+    "final_global_validation": "Pendente de execução coordenada após a outra tarefa terminar. Os checks registrados são resultados das execuções indicadas e não certificam alterações paralelas posteriores."
+  },
+  "source_sha256_at_recording": {
+    "app/Services/Chat/ChatHistory.php": "771a8fc9292e23eb4c9bb68984939a9900146226e345df776403a44cc4f21eea",
+    "app/Http/Controllers/Workspace/UazapiChatController.php": "de7ade4f4020e129b0e107af119165df25c16094f8e7dc963520e39f15329ed9",
+    "resources/js/pages/dashboard.vue": "e82aba173c67f904471dc057e2a2786e2d139c63407944cbff36189ed7965965",
+    "tests/Browser/chat-realtime.spec.ts": "53c522f0f6d58f6bad6cebd4afc0a1d6b4451ee8ca78f25c29b379d57cec451f",
+    "tests/Feature/Chait/LocalHistoryTest.php": "1c65709ff6a9e45d005ae43240bb433a2b3476ac70e1a9fffc2d61026d848dc7"
+  }
+}

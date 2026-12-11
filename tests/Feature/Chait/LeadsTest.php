@@ -80,7 +80,7 @@ test('manual lead creation requires positive verification and preserves submitte
     expect(Contact::where('workspace_id', $workspace->id)->count())->toBe(0);
 })->with([
     'not registered' => [[['query' => '5511987654321', 'isInWhatsapp' => false]], 200, 'Este número não está cadastrado no WhatsApp.'],
-    'provider unavailable' => [[], 503, 'Não foi possível verificar este número. Confira a conexão do WhatsApp e tente novamente.'],
+    'provider unavailable' => [[], 503, 'Não foi possível verificar este número. Confira a conexão do WhatsApp e tente novamente. Aguarde 1 segundos antes de tentar novamente.'],
     'invalid response' => [[], 200, 'Não foi possível verificar este número. Confira a conexão do WhatsApp e tente novamente.'],
 ]);
 

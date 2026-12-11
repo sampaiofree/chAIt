@@ -7,7 +7,9 @@ use App\Jobs\ProcessFlowExecution;
 use App\Jobs\ProcessFlowMenu;
 use App\Models\FlowExecution;
 use App\Models\FlowMenuWait;
+use App\Services\Chat\ChatOperations;
 use App\Services\Uazapi\UazapiClient;
+use App\Services\Uazapi\UazapiDeferredException;
 use App\Services\Uazapi\UazapiRejectedException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -253,6 +255,11 @@ class FlowMenuRuntime
                 } else {
                     $message = $this->client->sendMenu($execution->connection, $to, $transport['mode'], $data['question'], array_map(fn ($option) => $option['label'].'|'.$this->selectionId($wait, $option['id']), $data['options']), $data['list_button_text'] ?? null, $transport['track_id']);
                 }
+            } catch (UazapiDeferredException) {
+                $message = $transport['kind'] === 'error'
+                    ? app(ChatOperations::class)->transport($execution->connection, 'text', ['to' => $to, 'text' => $data['invalid_reply_text'], 'track_id' => $transport['track_id']], $execution)
+                    : app(ChatOperations::class)->transport($execution->connection, 'menu', ['to' => $to, 'format' => $transport['mode'], 'question' => $data['question'],
+                        'choices' => array_map(fn ($option) => $option['label'].'|'.$this->selectionId($wait, $option['id']), $data['options']), 'list_button' => $data['list_button_text'] ?? null, 'track_id' => $transport['track_id']], $execution);
             } catch (UazapiRejectedException $exception) {
                 $this->rejected($waitId, $transport, in_array($exception->status, [400, 415, 422], true));
 

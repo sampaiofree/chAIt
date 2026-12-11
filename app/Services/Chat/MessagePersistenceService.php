@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\DB;
 
 class MessagePersistenceService
 {
-    private const STATES = ['draft' => 0, 'queued' => 1, 'pending' => 1, 'confirmation_pending' => 1, 'failed' => 2, 'inbound' => 3, 'sent' => 3, 'delivered' => 4, 'read' => 5, 'played' => 6];
+    private const STATES = ['draft' => 0, 'deferred' => 1, 'queued' => 1, 'pending' => 1, 'confirmation_pending' => 1, 'failed' => 2, 'inbound' => 3, 'sent' => 3, 'delivered' => 4, 'read' => 5, 'played' => 6];
 
     public function nextStatus(string $previous, string $incoming): string
     {
@@ -33,7 +33,7 @@ class MessagePersistenceService
         return is_string($value) && $value !== '' && strlen($value) <= 191 ? $value : null;
     }
 
-    public function store(Thread $thread, array $data, bool $receiptOnly = false): ?Message
+    public function store(Thread $thread, array $data, bool $receiptOnly = false, bool $sentByApp = false): ?Message
     {
         if (! config('chat.history_capture_enabled')) {
             return null;
@@ -50,7 +50,7 @@ class MessagePersistenceService
         }
         $time = app(ChatProjection::class)->timestamp($data['messageTimestamp'] ?? $data['timestamp'] ?? $data['createdAt'] ?? null);
 
-        return DB::transaction(function () use ($thread, $data, $receiptOnly, $provider, $external, $track, $time) {
+        return DB::transaction(function () use ($thread, $data, $receiptOnly, $sentByApp, $provider, $external, $track, $time) {
             $reset = app(ContactReset::class);
             $reset->lock($thread->workspace_id, (string) $thread->external_chat_id);
             $current = Thread::whereKey($thread->id)->where('workspace_id', $thread->workspace_id)
@@ -95,6 +95,9 @@ class MessagePersistenceService
                 return null;
             }
             $this->fillMessage($message, $data, $provider, $external, $track, $time, $receiptOnly);
+            if ($sentByApp) {
+                $message->metadata = [...($message->metadata ?? []), 'sent_by_app' => true];
+            }
             $message->save();
 
             return $message;
@@ -298,7 +301,7 @@ class MessagePersistenceService
         if (! $thread) {
             return null;
         }
-        $message = $this->store($thread, [...$data, 'fromMe' => true, 'chatid' => $jid]);
+        $message = $this->store($thread, [...$data, 'fromMe' => true, 'chatid' => $jid], sentByApp: true);
         if ($message) {
             if (in_array($message->lifecycle_status, ['sent', 'delivered', 'read', 'played'], true)) {
                 app(ChatProjection::class)->sync($connection, [], [

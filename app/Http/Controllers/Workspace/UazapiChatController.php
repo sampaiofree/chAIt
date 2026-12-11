@@ -93,9 +93,15 @@ class UazapiChatController extends Controller
         }
 
         $secret = $this->webhookSecret($connection);
-        $uazapi->configureWebhook($connection, rtrim(config('app.url'), '/').route('webhooks.uazapi', [
+        $webhookUrl = rtrim(config('app.url'), '/').route('webhooks.uazapi', [
             'connection' => $connection->id, 'secret' => $secret,
-        ], false));
+        ], false);
+        // A paced connect retry must not repeat the preceding webhook mutation.
+        Cache::remember('chat-webhook-configured:'.$connection->id.':'.hash('sha256', $webhookUrl), 60, function () use ($uazapi, $connection, $webhookUrl) {
+            $uazapi->configureWebhook($connection, $webhookUrl);
+
+            return true;
+        });
 
         $qr = $uazapi->connect($connection);
         $connection->update(['status' => 'connecting']);
@@ -146,13 +152,15 @@ class UazapiChatController extends Controller
         $this->authorizeThread($request, $workspace, $thread);
         $data = $request->validate([
             'cursor' => ['nullable', 'string', 'max:512'],
+            'window_cursor' => ['nullable', 'string', 'max:512'],
             'track_id' => ['nullable', 'string', 'max:191'],
             'sync' => ['sometimes', 'boolean'],
         ]);
         $history = app(ChatHistory::class);
-        $page = $history->page($thread, $data['cursor'] ?? null, $data['track_id'] ?? null);
+        $page = $history->page($thread, $data['cursor'] ?? null, $data['track_id'] ?? null, $data['window_cursor'] ?? null);
         if ($request->boolean('sync') && empty($data['cursor']) && empty($data['track_id'])) {
             $history->requestSync($thread, $request->user()->id);
+            $page = [...$page, ...$history->syncState($thread)];
         }
 
         return response()->json($page);
@@ -205,8 +213,6 @@ class UazapiChatController extends Controller
             // arrived while its read request was in flight.
             try {
                 $uazapi->markChatRead($connection, $thread->external_chat_id ?: $thread->contact->phone, false);
-            } catch (UazapiDeferredException $exception) {
-                throw $exception;
             } catch (HttpClientException|RuntimeException) {
                 // The local unread count remains authoritative until a later
                 // successful read or an updated provider count is received.
@@ -272,31 +278,36 @@ class UazapiChatController extends Controller
         }
         $this->authorizeThread($request, $workspace, $thread);
         abort_unless($messageId !== '' && strlen($messageId) <= 191, 404);
-        try {
-            $found = $this->asList($uazapi->findMessage($thread->uazapiConnection, $messageId), ['messages', 'data', 'items']);
-        } catch (UazapiDeferredException $exception) {
-            throw $exception;
-        } catch (HttpClientException|RuntimeException) {
-            return response()->json(['data' => ['url' => null, 'unavailable' => true]], 410);
-        }
-        $chatId = $thread->external_chat_id ?: $thread->contact->phone;
-        $belongsToThread = collect($found)->contains(fn (array $message) => (string) (data_get($message, 'id') ?? data_get($message, 'messageid')) === $messageId
-            && (string) (data_get($message, 'chatid') ?? data_get($message, 'key.remoteJid') ?? '') === $chatId
-        );
         $cutoff = app(ContactReset::class)->cutoff($workspace->id, (string) $thread->external_chat_id);
-        if ($cutoff) {
-            $belongsToThread = $belongsToThread && collect($found)->contains(function (array $message) use ($messageId, $cutoff) {
+        $verifiedKey = 'chat-media-verified:'.$workspace->id.':'.$thread->id.':'.hash('sha256', $messageId.':'.$cutoff?->toISOString());
+        if (! Cache::has($verifiedKey)) {
+            try {
+                $found = $this->asList($uazapi->findMessage($thread->uazapiConnection, $messageId), ['messages', 'data', 'items']);
+            } catch (UazapiDeferredException $exception) {
+                throw $exception;
+            } catch (HttpClientException|RuntimeException) {
+                return response()->json(['message' => 'Não foi possível consultar a mídia. Tente novamente.', 'data' => ['url' => null, 'unavailable' => false]], 503);
+            }
+            $chatId = $thread->external_chat_id ?: $thread->contact->phone;
+            abort_unless(collect($found)->contains(function (array $message) use ($messageId, $chatId, $cutoff) {
                 $time = app(ChatProjection::class)->timestamp($message['messageTimestamp'] ?? $message['timestamp'] ?? null);
 
-                return (string) ($message['id'] ?? $message['messageid'] ?? '') === $messageId && $time && $time->gt($cutoff);
-            });
+                return (string) ($message['id'] ?? $message['messageid'] ?? '') === $messageId
+                    && (string) ($message['chatid'] ?? data_get($message, 'key.remoteJid') ?? '') === $chatId
+                    && (! $cutoff || ($time && $time->gt($cutoff)));
+            }), 404);
+            Cache::put($verifiedKey, true, 60);
         }
-        abort_unless($belongsToThread, 404);
         try {
             $url = data_get($uazapi->downloadMessage($thread->uazapiConnection, $messageId), 'fileURL');
         } catch (UazapiDeferredException $exception) {
             throw $exception;
         } catch (HttpClientException|RuntimeException) {
+            return response()->json(['message' => 'Não foi possível carregar a mídia. Tente novamente.', 'data' => ['url' => null, 'unavailable' => false]], 503);
+        }
+
+        Cache::forget($verifiedKey);
+        if (! $url) {
             return response()->json(['data' => ['url' => null, 'unavailable' => true]], 410);
         }
 
@@ -514,8 +525,6 @@ class UazapiChatController extends Controller
                 $status = in_array($exception->status, [413, 415, 429]) ? $exception->status : 422;
 
                 return response()->json(['message' => $exception->getMessage(), 'data' => ['sent' => false, 'status' => 'failed', 'track_id' => $trackId]], $status);
-            } catch (UazapiDeferredException $exception) {
-                throw $exception;
             } catch (HttpClientException|RuntimeException) {
                 return response()->json(['data' => ['sent' => false, 'status' => 'confirmation_pending', 'track_id' => $trackId]], 202);
             }

@@ -2,16 +2,16 @@
 
 namespace App\Services\Chat;
 
-use App\Models\ChatOperation;
+use App\Models\Message;
 use App\Models\Thread;
 use App\Services\Flows\FlowAutomationControl;
 use Illuminate\Support\Facades\DB;
 
 class WhatsAppHumanControl
 {
-    public function handle(Thread $thread, array $message): void
+    public function handle(Thread $thread, array $message, ?Message $stored = null): void
     {
-        if ($this->sentByApi($thread, $message)) {
+        if (! $this->isManual($thread, $message, $stored)) {
             return;
         }
 
@@ -57,18 +57,23 @@ class WhatsAppHumanControl
         });
     }
 
-    private function sentByApi(Thread $thread, array $message): bool
+    private function isManual(Thread $thread, array $message, ?Message $stored): bool
     {
-        if (filter_var($message['wasSentByApi'] ?? false, FILTER_VALIDATE_BOOL)) {
-            return true;
+        if (data_get($stored?->metadata, 'sent_by_app') === true) {
+            return false;
         }
-        $track = $message['track_id'] ?? null;
-        if (is_string($track) && $track !== '' && ChatOperation::where('workspace_id', $thread->workspace_id)
-            ->where('uazapi_connection_id', $thread->uazapi_connection_id)->where('track_id', $track)
-            ->whereIn('kind', ['send', 'send_file', 'transport'])->exists()) {
-            return true;
-        }
+        $track = $message['track_id'] ?? $message['trackId'] ?? $stored?->track_id;
 
-        return false;
+        // Missing/invalid flags or an unexplained tracking ID are not proof of a phone reply.
+        $manual = array_key_exists('wasSentByApi', $message)
+            && filter_var($message['wasSentByApi'], FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE) === false
+            && $message['wasSentByApi'] !== null && $message['wasSentByApi'] !== ''
+            && ($track === null || $track === '');
+
+        // A webhook may beat the send response, before its provider IDs are correlated.
+        return $manual && ! Message::where('workspace_id', $thread->workspace_id)->where('thread_id', $thread->id)
+            ->where('uazapi_connection_id', $thread->uazapi_connection_id)->where('metadata->sent_by_app', true)
+            ->whereIn('lifecycle_status', ['queued', 'pending', 'confirmation_pending'])
+            ->whereNull('provider_message_id')->whereNull('external_message_id')->exists();
     }
 }

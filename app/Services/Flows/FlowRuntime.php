@@ -18,6 +18,7 @@ use App\Models\UazapiConnection;
 use App\Services\Chat\ChatOperations;
 use App\Services\Sequences\SequenceEnrollmentService;
 use App\Services\Uazapi\UazapiClient;
+use App\Services\Uazapi\UazapiDeferredException;
 use App\Services\Uazapi\UazapiRejectedException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -340,7 +341,7 @@ class FlowRuntime
                         if (config('chat.enabled')) {
                             app(ChatOperations::class)->transport($execution->connection, 'text', ['to' => $member->user->phone, 'text' => $action['text'], 'track_id' => (string) Str::uuid(), 'allow_completed' => true]);
                         } else {
-                            $this->sendTextTo($execution->connection, $member->user->phone, $action['text'], (string) Str::uuid());
+                            $this->sendTextTo($execution->connection, $member->user->phone, $action['text'], (string) Str::uuid(), $execution);
                         }
                     } elseif ($action['kind'] === 'open_human') {
                         DB::transaction(function () use ($execution, $action): void {
@@ -536,6 +537,8 @@ class FlowRuntime
         }
         try {
             return app(UazapiClient::class)->sendText($execution->connection, $execution->thread->external_chat_id ?: $execution->contact->phone, $text, $trackId);
+        } catch (UazapiDeferredException) {
+            return app(ChatOperations::class)->transport($execution->connection, 'text', ['to' => $execution->thread->external_chat_id ?: $execution->contact->phone, 'text' => $text, 'track_id' => $trackId], $execution);
         } catch (UazapiRejectedException $exception) {
             if ($exception->status !== 408) {
                 throw $exception;
@@ -591,6 +594,9 @@ class FlowRuntime
             return app(UazapiClient::class)->sendMenu($execution->connection,
                 $execution->thread->external_chat_id ?: $execution->contact->phone, 'button', $item['text'],
                 [app(FlowContentButton::class)->choice($execution, $nodeId, $item)], null, $trackId);
+        } catch (UazapiDeferredException) {
+            return app(ChatOperations::class)->transport($execution->connection, 'menu', ['to' => $execution->thread->external_chat_id ?: $execution->contact->phone,
+                'format' => 'button', 'question' => $item['text'], 'choices' => [app(FlowContentButton::class)->choice($execution, $nodeId, $item)], 'list_button' => null, 'track_id' => $trackId], $execution);
         } catch (UazapiRejectedException $exception) {
             if ($exception->status !== 408) {
                 throw $exception;
@@ -616,13 +622,19 @@ class FlowRuntime
             throw new \RuntimeException('Execução encerrada antes do envio.');
         }
 
-        return $this->sendTextTo($execution->connection, $execution->thread->external_chat_id ?: $execution->contact->phone, $text, $trackId);
+        return $this->sendTextTo($execution->connection, $execution->thread->external_chat_id ?: $execution->contact->phone, $text, $trackId, $execution);
     }
 
-    private function sendTextTo(UazapiConnection $connection, string $to, string $text, string $trackId): array
+    private function sendTextTo(UazapiConnection $connection, string $to, string $text, string $trackId, ?FlowExecution $execution = null): array
     {
         try {
             return app(UazapiClient::class)->sendText($connection, $to, $text, $trackId);
+        } catch (UazapiDeferredException $error) {
+            if (! $execution) {
+                throw $error;
+            }
+
+            return app(ChatOperations::class)->transport($connection, 'text', ['to' => $to, 'text' => $text, 'track_id' => $trackId, 'allow_completed' => true], $execution);
         } catch (Throwable $exception) {
             $found = app(UazapiClient::class)->messages($connection, $to, 0, $trackId);
             $message = $this->firstMessage($found);
@@ -648,6 +660,9 @@ class FlowRuntime
         try {
             return app(UazapiClient::class)->sendMedia($execution->connection, $execution->thread->external_chat_id ?: $execution->contact->phone, $encoded,
                 $item['media_type'], $item['caption'] ?? null, $asset->original_name, $asset->mime_type, $trackId);
+        } catch (UazapiDeferredException) {
+            return app(ChatOperations::class)->transport($execution->connection, 'asset', ['asset_id' => $asset->id, 'to' => $execution->thread->external_chat_id ?: $execution->contact->phone,
+                'media_type' => $item['media_type'], 'caption' => $item['caption'] ?? null, 'track_id' => $trackId], $execution);
         } catch (UazapiRejectedException $exception) {
             if ($exception->status !== 408) {
                 throw $exception;

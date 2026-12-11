@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { providerFetch } from '@/lib/providerFetch';
 import AppNotice from '@/components/AppNotice.vue';
 import { openChatRealtime } from '@/lib/chatRealtime';
 import AppButton from '@/components/AppButton.vue';
@@ -52,7 +53,7 @@ async function api(path: string, init: RequestInit = {}) {
         throw new Error(
             'Aguarde o restabelecimento do tempo real antes de iniciar uma operação.',
         );
-    const response = await fetch(path, {
+    const response = await providerFetch(path, {
         ...init,
         headers,
         credentials: 'same-origin',

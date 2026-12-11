@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import type { Page, WebSocketRoute } from '@playwright/test';
+import type { Page, Route, WebSocketRoute } from '@playwright/test';
 
 // Run with CHAIT_BROWSER_REALTIME=true; the Pusher transport and UAZAPI-facing routes are simulated.
 test.skip(
@@ -7,7 +7,66 @@ test.skip(
     'Requires the isolated realtime browser fixture.',
 );
 
-async function setup(page: Page, holdHistory = false, holdConnection = false) {
+type HistoryOptions = {
+    messages?: any[];
+    paginated?: boolean;
+    secondThread?: boolean;
+    media?: (route: Route) => Promise<void>;
+};
+
+function historyPage(messages: any[], params: URLSearchParams) {
+    const compare = (a: any, b: any) =>
+        Date.parse(a.timestamp) - Date.parse(b.timestamp) ||
+        a.id.localeCompare(b.id);
+    const sorted = [...messages].sort(compare);
+    const decode = (cursor: string) =>
+        JSON.parse(Buffer.from(cursor, 'base64').toString());
+    const encode = (message: any) =>
+        Buffer.from(
+            JSON.stringify({ id: message.id, timestamp: message.timestamp }),
+        ).toString('base64');
+    const cursor = params.get('cursor');
+    const windowCursor = params.get('window_cursor');
+    let rows = cursor
+        ? sorted
+              .filter((message) => compare(message, decode(cursor)) < 0)
+              .slice(-50)
+        : sorted.slice(-50);
+    let shifted = false;
+
+    if (windowCursor) {
+        const interval = sorted.filter(
+            (message) => compare(message, decode(windowCursor)) >= 0,
+        );
+
+        if (interval.length >= 50) {
+            rows = interval.slice(0, 1000);
+        }
+
+        shifted = interval.length > 1000;
+    }
+
+    const boundary = rows.length ? encode(rows[0]) : null;
+
+    return {
+        data: rows,
+        window_cursor: boundary,
+        window_shifted: shifted,
+        next_cursor:
+            rows.length &&
+            sorted.some((message) => compare(message, rows[0]) < 0)
+                ? boundary
+                : null,
+        read_version: 0,
+    };
+}
+
+async function setup(
+    page: Page,
+    holdHistory = false,
+    holdConnection = false,
+    options: HistoryOptions = {},
+) {
     let socket: WebSocketRoute | undefined;
     let channel = '';
     let allowConnection = true;
@@ -16,7 +75,7 @@ async function setup(page: Page, holdHistory = false, holdConnection = false) {
     let historyCalls = 0;
     let readCalls = 0;
     const historyUrls: string[] = [];
-    let historyMessages: any[] = [
+    let historyMessages: any[] = options.messages ?? [
         {
             id: 'history-1',
             from_me: false,
@@ -25,6 +84,11 @@ async function setup(page: Page, holdHistory = false, holdConnection = false) {
             timestamp: '2026-10-16T12:00:00Z',
         },
     ];
+    let pausedRead: {
+        kind: 'older' | 'refresh';
+        started: () => void;
+        gate: Promise<void>;
+    } | null = null;
     let statusCalls = 0;
     let listCalls = 0;
     let avatarCalls = 0;
@@ -128,13 +192,31 @@ async function setup(page: Page, holdHistory = false, holdConnection = false) {
                 await historyGate;
             }
 
-            await route.fulfill({
-                json: {
-                    data: historyMessages,
-                    read_version: 0,
-                    next_cursor: null,
-                },
-            });
+            const params = new URL(route.request().url()).searchParams;
+            const source = path.includes('/conversations/2/')
+                ? [
+                      {
+                          id: 'other-message',
+                          text: 'Mensagem da outra conversa',
+                          type: 'text',
+                          from_me: false,
+                          timestamp: '2026-10-16T12:00:00Z',
+                      },
+                  ]
+                : historyMessages;
+            const json = options.paginated
+                ? historyPage(source, params)
+                : { data: source, read_version: 0, next_cursor: null };
+            const kind = params.has('cursor') ? 'older' : 'refresh';
+
+            if (pausedRead?.kind === kind) {
+                const held = pausedRead;
+                pausedRead = null;
+                held.started();
+                await held.gate;
+            }
+
+            await route.fulfill({ json });
 
             return;
         }
@@ -143,6 +225,15 @@ async function setup(page: Page, holdHistory = false, holdConnection = false) {
             readCalls++;
 
             return route.fulfill({ json: { data: thread } });
+        }
+
+        if (path.includes('/media/')) {
+            return options.media
+                ? options.media(route)
+                : route.fulfill({
+                      status: 410,
+                      json: { data: { url: null, unavailable: true } },
+                  });
         }
 
         if (path.endsWith('/avatar')) {
@@ -165,7 +256,20 @@ async function setup(page: Page, holdHistory = false, holdConnection = false) {
 
         return route.fulfill({
             json: {
-                data: [thread],
+                data: options.secondThread
+                    ? [
+                          thread,
+                          {
+                              ...thread,
+                              id: 2,
+                              contact: {
+                                  ...thread.contact,
+                                  id: 2,
+                                  display_name: 'Outra conversa',
+                              },
+                          },
+                      ]
+                    : [thread],
                 selected_thread: thread,
                 next_cursor: null,
                 import: { status: 'complete', complete: true, offset: 1 },
@@ -237,6 +341,19 @@ async function setup(page: Page, holdHistory = false, holdConnection = false) {
             historyMessages = messages;
         },
         historyUrls,
+        holdNextRead: (kind: 'older' | 'refresh') => {
+            let release = () => {};
+            let started = () => {};
+            const gate = new Promise<void>((resolve) => {
+                release = resolve;
+            });
+            const entered = new Promise<void>((resolve) => {
+                started = resolve;
+            });
+            pausedRead = { kind, started, gate };
+
+            return { release, started: entered };
+        },
         readCalls: () => readCalls,
         release: publishHistory,
         releaseConnection,
@@ -690,4 +807,650 @@ test('history sync notifications for another conversation or workspace do not re
     await expect(
         page.getByText('Mensagem do histórico', { exact: true }),
     ).toHaveCount(1);
+});
+
+function numberedHistory(count: number, start = 1) {
+    return Array.from({ length: count }, (_, index) => {
+        const number = start + index;
+
+        return {
+            id: 'm-' + String(number).padStart(4, '0'),
+            text: 'Mensagem ' + number,
+            type: 'text',
+            from_me: false,
+            timestamp: new Date(Date.UTC(2026, 9, 16, 0, number)).toISOString(),
+        };
+    });
+}
+const olderButton = (page: Page) =>
+    page.getByRole('button', {
+        name: 'Carregar mensagens anteriores',
+        exact: true,
+    });
+async function displayedIds(page: Page) {
+    return page
+        .locator('[data-message-id]')
+        .evaluateAll((rows) =>
+            rows.map((row) => (row as HTMLElement).dataset.messageId!),
+        );
+}
+
+test('an empty conversation receives 100 synced messages and all pages become accessible', async ({
+    page,
+}) => {
+    const state = await setup(page, false, false, {
+        messages: [],
+        paginated: true,
+    });
+    await expect(page.locator('.no-messages')).toBeVisible();
+    state.setHistory(numberedHistory(100));
+    state.emit('history.synced', {});
+    await expect(page.locator('.message-row')).toHaveCount(50);
+    await olderButton(page).click();
+    await expect(page.locator('.message-row')).toHaveCount(100);
+    expect(await displayedIds(page)).toEqual(
+        numberedHistory(100).map((message) => message.id),
+    );
+    await expect(olderButton(page)).toHaveCount(0);
+    expect(state.counts().historyCalls).toBe(3);
+    expect(new URL(state.historyUrls[1]).searchParams.has('sync')).toBe(false);
+    expect(state.readCalls()).toBe(0);
+});
+
+test('a short exhausted history gains a cursor after syncing older messages', async ({
+    page,
+}) => {
+    const all = numberedHistory(100);
+    const state = await setup(page, false, false, {
+        messages: all.slice(-10),
+        paginated: true,
+    });
+    await expect(page.locator('.message-row')).toHaveCount(10);
+    await expect(olderButton(page)).toHaveCount(0);
+    state.setHistory(all);
+    state.emit('history.synced', {});
+    await expect(page.locator('.message-row')).toHaveCount(50);
+    await olderButton(page).click();
+    await expect(page.locator('.message-row')).toHaveCount(100);
+    expect(await displayedIds(page)).toEqual(all.map((message) => message.id));
+    expect(state.counts().historyCalls).toBe(3);
+});
+
+test('one interval refresh fills backfills between loaded pages and preserves the reading anchor', async ({
+    page,
+}) => {
+    const all = numberedHistory(200);
+    const state = await setup(page, false, false, {
+        messages: all,
+        paginated: true,
+    });
+    await expect(page.locator('.message-row')).toHaveCount(50);
+    await olderButton(page).click();
+    await expect(page.locator('.message-row')).toHaveCount(100);
+    await olderButton(page).click();
+    await expect(page.locator('.message-row')).toHaveCount(150);
+    const anchor = page.locator('[data-message-id="m-0090"]');
+    await anchor.scrollIntoViewIfNeeded();
+    const top = await anchor.evaluate((row) => row.getBoundingClientRect().top);
+    const backfills = [30, 70, 125, 175].map((number) => ({
+        ...numberedHistory(1, number)[0],
+        id: 'backfill-' + number,
+        text: 'Recuperada ' + number,
+        timestamp: new Date(Date.UTC(2026, 9, 16, 0, number, 30)).toISOString(),
+    }));
+    state.setHistory([...all, ...backfills]);
+    state.emit('history.synced', {});
+    await expect(page.locator('.message-row')).toHaveCount(153);
+    expect(state.counts().historyCalls).toBe(4);
+    expect(
+        new URL(state.historyUrls[3]).searchParams.has('window_cursor'),
+    ).toBe(true);
+    await expect
+        .poll(async () =>
+            Math.abs(
+                (await anchor.evaluate(
+                    (row) => row.getBoundingClientRect().top,
+                )) - top,
+            ),
+        )
+        .toBeLessThan(2);
+
+    for (const number of [70, 125, 175]) {
+        await expect(
+            page.locator('[data-message-id="backfill-' + number + '"]'),
+        ).toHaveCount(1);
+    }
+
+    await olderButton(page).click();
+    await expect(page.locator('.message-row')).toHaveCount(203);
+    await olderButton(page).click();
+    await expect(page.locator('.message-row')).toHaveCount(204);
+    const ids = await displayedIds(page);
+    expect(new Set(ids).size).toBe(204);
+    expect(ids).toContain('backfill-30');
+    await expect(olderButton(page)).toHaveCount(0);
+});
+
+test('an exhausted multipage window discovers newly recovered older history', async ({
+    page,
+}) => {
+    const all = numberedHistory(100);
+    const state = await setup(page, false, false, {
+        messages: all,
+        paginated: true,
+    });
+    await expect(page.locator('.message-row')).toHaveCount(50);
+    await olderButton(page).click();
+    await expect(page.locator('.message-row')).toHaveCount(100);
+    await expect(olderButton(page)).toHaveCount(0);
+    state.setHistory([...numberedHistory(10, -9), ...all]);
+    state.emit('history.synced', {});
+    await expect(olderButton(page)).toBeEnabled();
+    expect(state.counts().historyCalls).toBe(3);
+    await olderButton(page).click();
+    await expect(page.locator('.message-row')).toHaveCount(110);
+    expect(new Set(await displayedIds(page)).size).toBe(110);
+    await expect(olderButton(page)).toHaveCount(0);
+});
+
+test('sync waits for a pending older page and coalesces pending notifications into one refresh', async ({
+    page,
+}) => {
+    const all = numberedHistory(200);
+    const state = await setup(page, false, false, {
+        messages: all,
+        paginated: true,
+    });
+    await expect(page.locator('.message-row')).toHaveCount(50);
+    const held = state.holdNextRead('older');
+    await olderButton(page).click();
+    await held.started;
+    state.setHistory([
+        ...all,
+        {
+            ...all[144],
+            id: 'concurrent-backfill',
+            text: 'Recuperada durante paginação',
+            timestamp: new Date(
+                Date.UTC(2026, 9, 16, 0, 145, 30),
+            ).toISOString(),
+        },
+    ]);
+
+    for (let index = 0; index < 10; index++) {
+        state.emit('history.synced', {});
+    }
+
+    await page
+        .getByRole('textbox', { name: 'Buscar por nome ou telefone' })
+        .focus();
+    expect(state.counts().historyCalls).toBe(2);
+    held.release();
+    await expect(
+        page.getByText('Recuperada durante paginação', { exact: true }),
+    ).toHaveCount(1);
+    await expect(page.locator('.message-row')).toHaveCount(101);
+    expect(state.counts().historyCalls).toBe(3);
+    expect(new Set(await displayedIds(page)).size).toBe(101);
+});
+
+test('live messages arriving during interval refresh survive the refreshed snapshot', async ({
+    page,
+}) => {
+    const all = numberedHistory(100);
+    const state = await setup(page, false, false, {
+        messages: all,
+        paginated: true,
+    });
+    await expect(page.locator('.message-row')).toHaveCount(50);
+    const held = state.holdNextRead('refresh');
+    state.emit('history.synced', {});
+    await held.started;
+    state.emit('message.received', {
+        id: 'during-refresh',
+        text: 'Mensagem ao vivo durante atualização',
+        type: 'text',
+        from_me: false,
+        timestamp: '2026-10-17T00:00:00Z',
+    });
+    await expect(
+        page.getByText('Mensagem ao vivo durante atualização', { exact: true }),
+    ).toHaveCount(1);
+    held.release();
+    await expect(page.locator('.message-row')).toHaveCount(51);
+    await expect(olderButton(page)).toBeEnabled();
+    expect(state.counts().historyCalls).toBe(2);
+    await expect(
+        page.getByText('Mensagem ao vivo durante atualização', { exact: true }),
+    ).toHaveCount(1);
+});
+
+for (const kind of ['older', 'refresh'] as const) {
+    test(
+        'switching conversations ignores a late ' +
+            kind +
+            ' response and cancels queued refreshes',
+        async ({ page }) => {
+            const state = await setup(page, false, false, {
+                messages: numberedHistory(100),
+                paginated: true,
+                secondThread: true,
+            });
+            await expect(page.locator('.message-row')).toHaveCount(50);
+            const held = state.holdNextRead(kind);
+
+            if (kind === 'older') {
+                await olderButton(page).click();
+            } else {
+                state.emit('history.synced', {});
+            }
+
+            await held.started;
+            state.emit('history.synced', {});
+            await page
+                .locator('.thread-list .thread')
+                .filter({ hasText: 'Outra conversa' })
+                .click();
+            await expect(
+                page.getByText('Mensagem da outra conversa', { exact: true }),
+            ).toBeVisible();
+            held.release();
+            await expect(page.locator('.message-row')).toHaveCount(1);
+            expect(await displayedIds(page)).toEqual(['other-message']);
+            await expect(olderButton(page)).toHaveCount(0);
+            expect(state.counts().historyCalls).toBe(3);
+        },
+    );
+}
+
+test('events arriving during a refresh schedule only one follow-up read', async ({
+    page,
+}) => {
+    const all = numberedHistory(100);
+    const state = await setup(page, false, false, {
+        messages: all,
+        paginated: true,
+    });
+    await expect(page.locator('.message-row')).toHaveCount(50);
+    const held = state.holdNextRead('refresh');
+    state.emit('history.synced', {});
+    await held.started;
+    state.setHistory([
+        ...all,
+        {
+            ...all[74],
+            id: 'later-backfill',
+            text: 'Recuperada após início da consulta',
+            timestamp: new Date(Date.UTC(2026, 9, 16, 0, 75, 30)).toISOString(),
+        },
+    ]);
+
+    for (let index = 0; index < 10; index++) {
+        state.emit('history.synced', {});
+    }
+
+    state.emit('conversation.changed', {
+        ...state.thread,
+        revision: 2,
+        last_message_preview: 'Lote de eventos entregue',
+    });
+    await expect(
+        page.getByText('Lote de eventos entregue', { exact: true }),
+    ).toBeVisible();
+    expect(state.counts().historyCalls).toBe(2);
+    held.release();
+    await expect(
+        page.getByText('Recuperada após início da consulta', { exact: true }),
+    ).toHaveCount(1);
+    await expect(olderButton(page)).toBeEnabled();
+    expect(state.counts().historyCalls).toBe(3);
+});
+
+test('returning to the same conversation ignores an older page from its previous visit', async ({
+    page,
+}) => {
+    const state = await setup(page, false, false, {
+        messages: numberedHistory(100),
+        paginated: true,
+        secondThread: true,
+    });
+    await expect(page.locator('.message-row')).toHaveCount(50);
+    const held = state.holdNextRead('older');
+    await olderButton(page).click();
+    await held.started;
+    await page
+        .locator('.thread-list .thread')
+        .filter({ hasText: 'Outra conversa' })
+        .click();
+    await expect(
+        page.getByText('Mensagem da outra conversa', { exact: true }),
+    ).toBeVisible();
+    await page
+        .locator('.thread-list .thread')
+        .filter({ hasText: 'Contato em tempo real' })
+        .click();
+    await expect(page.locator('.message-row')).toHaveCount(50);
+    await expect.poll(() => state.counts().historyCalls).toBe(4);
+    const received = page.waitForResponse((response) =>
+        response.url().includes('/conversations/1/messages?cursor='),
+    );
+    held.release();
+    await received;
+    await page.evaluate(
+        () =>
+            new Promise<void>((resolve) =>
+                requestAnimationFrame(() =>
+                    requestAnimationFrame(() => resolve()),
+                ),
+            ),
+    );
+    expect(await displayedIds(page)).toEqual(
+        numberedHistory(100)
+            .slice(-50)
+            .map((message) => message.id),
+    );
+    await expect(olderButton(page)).toBeEnabled();
+});
+
+test('reopening a cached multipage history reconciles its full interval in one request', async ({
+    page,
+}) => {
+    const all = numberedHistory(100);
+    const state = await setup(page, false, false, {
+        messages: all,
+        paginated: true,
+        secondThread: true,
+    });
+    await expect(page.locator('.message-row')).toHaveCount(50);
+    await olderButton(page).click();
+    await expect(page.locator('.message-row')).toHaveCount(100);
+    state.setHistory(
+        all.map((message) =>
+            message.id === 'm-0001'
+                ? { ...message, text: 'Versão consolidada em cache' }
+                : message,
+        ),
+    );
+    state.emit('history.synced', {});
+    await expect.poll(() => state.counts().historyCalls).toBe(3);
+    await expect(
+        page.getByText('Versão consolidada em cache', { exact: true }),
+    ).toHaveCount(1);
+    await expect(olderButton(page)).toHaveCount(0);
+    await page
+        .locator('.thread-list .thread')
+        .filter({ hasText: 'Outra conversa' })
+        .click();
+    await expect(
+        page.getByText('Mensagem da outra conversa', { exact: true }),
+    ).toBeVisible();
+    state.setHistory([
+        ...all,
+        {
+            ...all[24],
+            id: 'cached-backfill',
+            text: 'Recuperada entre páginas em cache',
+            timestamp: new Date(Date.UTC(2026, 9, 16, 0, 25, 30)).toISOString(),
+        },
+    ]);
+    await page
+        .locator('.thread-list .thread')
+        .filter({ hasText: 'Contato em tempo real' })
+        .click();
+    await expect(
+        page.getByText('Recuperada entre páginas em cache', { exact: true }),
+    ).toHaveCount(1);
+    await expect(page.locator('.message-row')).toHaveCount(101);
+    expect(state.counts().historyCalls).toBe(5);
+    const reopening = new URL(state.historyUrls[4]).searchParams;
+    expect(reopening.has('window_cursor')).toBe(true);
+    expect(reopening.get('sync')).toBe('1');
+    expect(new Set(await displayedIds(page)).size).toBe(101);
+    await expect(olderButton(page)).toHaveCount(0);
+});
+
+test('an overflowing refreshed window stays bounded and returning to latest performs one fresh page read', async ({
+    page,
+}) => {
+    const state = await setup(page, false, false, {
+        messages: numberedHistory(100),
+        paginated: true,
+    });
+    await expect(page.locator('.message-row')).toHaveCount(50);
+    state.setHistory(numberedHistory(1200));
+    state.emit('history.synced', {});
+    await expect(page.locator('.message-row')).toHaveCount(1000);
+    const ids = await displayedIds(page);
+    expect(ids[0]).toBe('m-0051');
+    expect(ids[999]).toBe('m-1050');
+    expect(new Set(ids).size).toBe(1000);
+    expect(state.counts().historyCalls).toBe(2);
+    await page
+        .getByRole('button', { name: 'Novas mensagens', exact: true })
+        .click();
+    await expect(page.locator('.message-row')).toHaveCount(50);
+    await expect(
+        page.getByText('Mensagem 1200', { exact: true }),
+    ).toBeVisible();
+    expect(state.counts().historyCalls).toBe(3);
+    expect(new URL(state.historyUrls[2]).search).toBe('');
+    expect(await displayedIds(page)).toEqual(
+        numberedHistory(1200)
+            .slice(-50)
+            .map((message) => message.id),
+    );
+});
+
+test('interval refresh removes stale receipt aliases consolidated by the history job', async ({
+    page,
+}) => {
+    const all = numberedHistory(100).map((message) =>
+        message.id === 'm-0075'
+            ? { ...message, track_id: 'track-75' }
+            : message,
+    );
+    const receipt = {
+        ...all[74],
+        id: 'receipt-75',
+        whatsapp_id: 'wa-75',
+        track_id: null,
+        text: 'Confirmação antes da correlação',
+    };
+    const state = await setup(page, false, false, {
+        messages: [...all, receipt],
+        paginated: true,
+    });
+    await expect(page.locator('[data-message-id="receipt-75"]')).toHaveCount(1);
+    state.setHistory(
+        all.map((message) =>
+            message.id === 'm-0075'
+                ? { ...message, whatsapp_id: 'wa-75' }
+                : message,
+        ),
+    );
+    state.emit('history.synced', {});
+    await expect(page.locator('[data-message-id="receipt-75"]')).toHaveCount(0);
+    await expect(page.locator('[data-message-id="m-0075"]')).toHaveCount(1);
+    await expect(page.locator('.message-row')).toHaveCount(50);
+    expect(new Set(await displayedIds(page)).size).toBe(50);
+    expect(state.counts().historyCalls).toBe(2);
+});
+
+function mediaMessage(id: string, type = 'image') {
+    return {
+        id,
+        type,
+        text: id,
+        from_me: false,
+        is_image: type === 'image',
+        media_endpoint: `/workspaces/1/conversations/1/media/${id}`,
+        timestamp: '2026-12-10T12:00:00Z',
+    };
+}
+
+test('images load near the viewport with at most two concurrent requests', async ({
+    page,
+}) => {
+    const calls: string[] = [];
+    let active = 0;
+    let peak = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await setup(page, false, false, {
+        messages: Array.from({ length: 30 }, (_, i) =>
+            mediaMessage(`image-${i + 1}`),
+        ),
+        media: async (route) => {
+            calls.push(route.request().url().split('/').pop()!);
+            peak = Math.max(peak, ++active);
+            await gate;
+            active--;
+            await route.fulfill({
+                json: { data: { url: '/fixture-avatar.svg' } },
+            });
+        },
+    });
+    await expect.poll(() => calls.length).toBe(2);
+    expect(peak).toBe(2);
+    expect(calls).not.toContain('image-15');
+    release();
+    await expect(page.locator('.image-preview').first()).toBeVisible();
+    expect(calls.length).toBeLessThan(10);
+    await page.locator('[data-message-id="image-15"]').scrollIntoViewIfNeeded();
+    await expect.poll(() => calls.includes('image-15')).toBe(true);
+    expect(peak).toBeLessThanOrEqual(2);
+});
+
+test('temporary media failures survive history refresh and allow a controlled manual retry', async ({
+    page,
+}) => {
+    let calls = 0;
+    const state = await setup(page, false, false, {
+        messages: [mediaMessage('retry-image')],
+        media: async (route) => {
+            calls++;
+            await route.fulfill(
+                calls === 1
+                    ? {
+                          status: 503,
+                          json: { message: 'Temporary provider failure' },
+                      }
+                    : { json: { data: { url: '/fixture-avatar.svg' } } },
+            );
+        },
+    });
+    const retry = page.getByRole('button', { name: 'Tentar carregar imagem' });
+    await expect(retry).toBeVisible();
+    state.emit('history.synced', {});
+    await expect.poll(() => state.counts().historyCalls).toBe(2);
+    expect(calls).toBe(1);
+    await page.clock.install();
+    await page.clock.fastForward(6000);
+    await retry.click();
+    await expect(page.locator('.image-preview')).toBeVisible();
+    expect(calls).toBe(2);
+    await expect(
+        page.getByText('Arquivo indisponível.', { exact: true }),
+    ).toHaveCount(0);
+});
+
+test('confirmed unavailable media is not retried by history refresh', async ({
+    page,
+}) => {
+    let calls = 0;
+    const state = await setup(page, false, false, {
+        messages: [mediaMessage('expired-image')],
+        media: async (route) => {
+            calls++;
+            await route.fulfill({
+                status: 410,
+                json: { data: { url: null, unavailable: true } },
+            });
+        },
+    });
+    await expect(
+        page.getByText('Arquivo indisponível.', { exact: true }),
+    ).toBeVisible();
+    state.emit('history.synced', {});
+    await expect.poll(() => state.counts().historyCalls).toBe(2);
+    expect(calls).toBe(1);
+});
+
+test('audio and documents remain on demand', async ({ page }) => {
+    let calls = 0;
+    await setup(page, false, false, {
+        messages: [
+            mediaMessage('voice', 'ptt'),
+            mediaMessage('file', 'document'),
+        ],
+        media: async (route) => {
+            calls++;
+            await route.fulfill({
+                json: { data: { url: '/fixture-avatar.svg' } },
+            });
+        },
+    });
+    await expect(
+        page.getByRole('button', { name: 'Carregar áudio' }),
+    ).toBeVisible();
+    expect(calls).toBe(0);
+    await page.getByRole('button', { name: 'Carregar anexo' }).click();
+    await expect(page.getByRole('link', { name: 'Ver anexo' })).toBeVisible();
+    expect(calls).toBe(1);
+    await expect(
+        page.getByRole('button', { name: 'Carregar áudio' }),
+    ).toBeVisible();
+});
+
+test('history sync status distinguishes pending and empty results without a new history request', async ({
+    page,
+}) => {
+    const state = await setup(page, false, false, { messages: [] });
+    state.emit('history.sync_status', {
+        history_sync_status: 'pending',
+        history_limited: false,
+    });
+    await expect(
+        page.getByText('Buscando mensagens recentes…', { exact: true }),
+    ).toBeVisible();
+    state.emit('history.sync_status', {
+        history_sync_status: 'synced',
+        history_limited: false,
+    });
+    await expect(
+        page.getByText(
+            'Nenhuma mensagem disponível nesta consulta. O histórico anterior pode não estar disponível.',
+            { exact: true },
+        ),
+    ).toBeVisible();
+    expect(state.counts().historyCalls).toBe(1);
+    state.emit('history.sync_status', {
+        history_sync_status: 'failed',
+        history_limited: false,
+    });
+    await expect(
+        page.getByRole('button', { name: 'Tentar atualizar', exact: true }),
+    ).toBeVisible();
+    expect(state.counts().historyCalls).toBe(1);
+});
+
+test('limited remote history is separate from locally exhausted pagination', async ({
+    page,
+}) => {
+    const state = await setup(page);
+    state.emit('history.sync_status', {
+        history_sync_status: 'synced',
+        history_limited: true,
+    });
+    await expect(
+        page.getByText(
+            'A sincronização recuperou um trecho limitado de mensagens recentes. O histórico anterior pode estar incompleto.',
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await expect(olderButton(page)).toHaveCount(0);
+    await expect(page.locator('.message-row')).toHaveCount(1);
+    expect(state.counts().historyCalls).toBe(1);
 });

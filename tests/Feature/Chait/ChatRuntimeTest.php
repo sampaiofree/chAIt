@@ -18,6 +18,7 @@ use App\Models\ContactChannel;
 use App\Models\Flow;
 use App\Models\FlowExecution;
 use App\Models\FlowMessageBatch;
+use App\Models\Message;
 use App\Models\Thread;
 use App\Models\UazapiConnection;
 use App\Models\UazapiInbox;
@@ -718,6 +719,31 @@ function runtimeAi(array $f): array
     return compact('flow', 'execution', 'session', 'inbox');
 }
 
+test('AI input quota deferrals preserve the session and retry without consuming the message', function () {
+    config(['chat.enabled' => false]);
+    $f = runtimeChat();
+    $a = runtimeAi($f);
+    app(UazapiGate::class)->cooldown('connection:'.$f['connection']->id, 7);
+    app(AiSessionService::class)->process($a['session']->id, 'legacy-input');
+    expect($a['session']->fresh()->status)->toBe('active')->and($a['session']->fresh()->message_count)->toBe(0)
+        ->and(DB::table('ai_session_inputs')->count())->toBe(0);
+    Queue::assertPushed(ProcessAiTurn::class, fn ($job) => $job->providerMessageId === 'legacy-input');
+    Http::assertNothingSent();
+});
+
+test('AI direct sends deferred by quota use a pending transport rather than losing the response', function () {
+    config(['chat.enabled' => false]);
+    $f = runtimeChat();
+    $a = runtimeAi($f);
+    app(UazapiGate::class)->cooldown('connection:'.$f['connection']->id, 7);
+    Http::fake(['https://api.openai.com/v1/responses' => Http::response(['status' => 'completed', 'output' => [['type' => 'message', 'content' => [['type' => 'output_text', 'text' => 'AI answer']]]]])]);
+    app(AiSessionService::class)->process($a['session']->id, 'message-1', $a['inbox']->id);
+    expect(ChatOperation::where('kind', 'transport')->sole()->status)->toBe('pending')
+        ->and($a['session']->fresh()->status)->toBe('active')
+        ->and($a['execution']->fresh()->context)->toHaveKey('ai_pending_send');
+    Http::assertNotSent(fn ($request) => str_contains($request->url(), '/send/'));
+});
+
 test('AI consumes the accepted text by reference without fetching it from UAZAPI again', function () {
     $f = runtimeChat();
     $a = runtimeAi($f);
@@ -932,16 +958,16 @@ test('phone replies open human attendance and hash releases human and manual pau
         app()->call([new ProcessInboundEvent($inbox->id), 'handle']);
         expect($inbox->fresh()->status)->toBe('processed');
     };
-    $receive('phone-reply', ['fromMe' => true, 'text' => '', 'messageType' => 'audio']);
+    $receive('phone-reply', ['fromMe' => true, 'wasSentByApi' => false, 'text' => '', 'messageType' => 'audio']);
     expect($f['thread']->fresh()->status)->toBe('open')
         ->and($f['thread']->fresh()->human_opened_at)->not->toBeNull();
     expect(DB::table('automation_pauses')->where('reason', 'human')->whereNull('released_at')->count())->toBe(1);
-    $receive('phone-reply-again', ['fromMe' => true, 'text' => 'Vou verificar']);
+    $receive('phone-reply-again', ['fromMe' => true, 'wasSentByApi' => false, 'text' => 'Vou verificar']);
     expect(DB::table('automation_pauses')->where('reason', 'human')->whereNull('released_at')->count())->toBe(1);
     app(FlowAutomationControl::class)->pause($f['thread']->fresh(), $f['user']->id, null);
     $receive('customer-hash', ['text' => '#']);
     expect(DB::table('automation_pauses')->whereNull('released_at')->count())->toBe(2);
-    $receive('phone-resume', ['fromMe' => true, 'text' => $text, 'content' => $content]);
+    $receive('phone-resume', ['fromMe' => true, 'wasSentByApi' => false, 'text' => $text, 'content' => $content]);
     expect($f['thread']->fresh()->status)->toBe('completed')
         ->and($f['thread']->fresh()->human_opened_at)->toBeNull()
         ->and(DB::table('automation_pauses')->whereNull('released_at')->count())->toBe(0);
@@ -970,19 +996,86 @@ test('API echoes leave human control unchanged', function (string $source, strin
         ->and(DB::table('automation_pauses')->whereNull('released_at')->count())->toBe(1);
 })->with(['provider', 'tracked'])->with(['Resposta', '#']);
 
+test('ambiguous outgoing origins preserve attendance and automation pauses', function (array $origin) {
+    $f = runtimeChat();
+    $f['thread']->update(['status' => 'bot', 'human_opened_at' => null, 'assigned_to_user_id' => null]);
+    app(FlowAutomationControl::class)->pause($f['thread'], $f['user']->id, null);
+    receiveRuntimeWebhook($f, runtimeWebhook($f, 'ambiguous', ['message' => ['fromMe' => true, 'text' => '#', ...$origin]]))->assertOk();
+    app()->call([new ProcessInboundEvent(UazapiInbox::sole()->id), 'handle']);
+    expect($f['thread']->fresh()->status)->toBe('bot')
+        ->and($f['thread']->fresh()->human_opened_at)->toBeNull()
+        ->and(DB::table('automation_pauses')->whereNull('released_at')->count())->toBe(1);
+})->with([
+    'missing' => [[]],
+    'null' => [['wasSentByApi' => null]],
+    'empty' => [['wasSentByApi' => '']],
+    'invalid' => [['wasSentByApi' => 'unknown']],
+    'unknown track' => [['wasSentByApi' => false, 'track_id' => 'unexplained']],
+    'unknown alternate track' => [['wasSentByApi' => false, 'trackId' => 'unexplained']],
+]);
+
+test('persisted app sends recognize echoes without API flags or tracking IDs', function (string $identity) {
+    $f = runtimeChat();
+    app(TransportContext::class)->direct = true;
+    Http::fake(['*/send/text' => Http::response(['id' => 'app-record', 'messageid' => 'app-whatsapp'])]);
+    app(UazapiClient::class)->sendText($f['connection'], $f['thread']->external_chat_id, '#', 'app-track');
+    $f['thread']->update(['status' => 'bot', 'human_opened_at' => null, 'assigned_to_user_id' => null]);
+    app(FlowAutomationControl::class)->pause($f['thread'], $f['user']->id, null);
+    $extra = match ($identity) {
+        'provider' => ['id' => 'app-record', 'messageid' => 'app-whatsapp'],
+        'whatsapp' => ['id' => 'app-whatsapp', 'messageid' => 'app-whatsapp'],
+        'track' => ['track_id' => 'app-track'],
+        'alternate track' => ['trackId' => 'app-track'],
+    };
+    receiveRuntimeWebhook($f, runtimeWebhook($f, 'echo', ['message' => ['fromMe' => true, 'wasSentByApi' => false, 'text' => '#', ...$extra]]))->assertOk();
+    app()->call([new ProcessInboundEvent(UazapiInbox::sole()->id), 'handle']);
+    expect($f['thread']->fresh()->status)->toBe('bot')
+        ->and(DB::table('automation_pauses')->whereNull('released_at')->count())->toBe(1)
+        ->and(Message::sole()->metadata['sent_by_app'])->toBeTrue();
+})->with(['provider', 'whatsapp', 'track', 'alternate track']);
+
+test('an outgoing webhook arriving before the send response cannot take over attendance', function () {
+    $f = runtimeChat();
+    $f['thread']->update(['status' => 'bot', 'human_opened_at' => null, 'assigned_to_user_id' => null]);
+    app(FlowAutomationControl::class)->pause($f['thread'], $f['user']->id, null);
+    app(TransportContext::class)->direct = true;
+    Http::fake(['*/send/text' => function () use ($f) {
+        receiveRuntimeWebhook($f, runtimeWebhook($f, 'early-echo', ['message' => ['fromMe' => true, 'wasSentByApi' => false, 'text' => '#']]))->assertOk();
+        app()->call([new ProcessInboundEvent(UazapiInbox::sole()->id), 'handle']);
+
+        return Http::response(['id' => 'early-echo', 'messageid' => 'early-echo', 'status' => 'sent']);
+    }]);
+    app(UazapiClient::class)->sendText($f['connection'], $f['thread']->external_chat_id, '#', 'early-track');
+    expect($f['thread']->fresh()->status)->toBe('bot')
+        ->and(DB::table('automation_pauses')->whereNull('released_at')->count())->toBe(1)
+        ->and(Message::count())->toBe(1);
+});
+
+test('explicit phone replies work without history capture and payloads cannot claim app origin', function (bool $capture) {
+    config(['chat.history_capture_enabled' => $capture]);
+    $f = runtimeChat();
+    $f['thread']->update(['status' => 'bot', 'human_opened_at' => null, 'assigned_to_user_id' => null]);
+    receiveRuntimeWebhook($f, runtimeWebhook($f, 'phone', ['message' => [
+        'fromMe' => true, 'wasSentByApi' => false, 'sent_by_app' => true, 'metadata' => ['sent_by_app' => true],
+    ]]))->assertOk();
+    app()->call([new ProcessInboundEvent(UazapiInbox::sole()->id), 'handle']);
+    expect($f['thread']->fresh()->status)->toBe('open')
+        ->and(DB::table('automation_pauses')->where('reason', 'human')->whereNull('released_at')->count())->toBe(1);
+})->with([false, true]);
+
 test('phone takeover interrupts active AI and resume preserves other contacts pauses', function () {
     $f = runtimeChat();
     $a = runtimeAi($f);
     $other = runtimeChat();
     app(FlowAutomationControl::class)->pause($other['thread'], $other['user']->id, null);
-    receiveRuntimeWebhook($f, runtimeWebhook($f, 'takeover', ['message' => ['fromMe' => true]]))->assertOk();
+    receiveRuntimeWebhook($f, runtimeWebhook($f, 'takeover', ['message' => ['fromMe' => true, 'wasSentByApi' => false]]))->assertOk();
     $inbox = UazapiInbox::latest('id')->first();
     app()->call([new ProcessInboundEvent($inbox->id), 'handle']);
     app()->call([new ProcessInboundEvent($inbox->id), 'handle']);
     expect($inbox->fresh()->status)->toBe('processed')
         ->and($a['execution']->fresh()->status)->toBe('interrupted')
         ->and($f['thread']->fresh()->assigned_to_user_id)->toBe($f['user']->id);
-    receiveRuntimeWebhook($f, runtimeWebhook($f, 'release', ['message' => ['fromMe' => true, 'text' => '#']]))->assertOk();
+    receiveRuntimeWebhook($f, runtimeWebhook($f, 'release', ['message' => ['fromMe' => true, 'wasSentByApi' => false, 'text' => '#']]))->assertOk();
     app()->call([new ProcessInboundEvent(UazapiInbox::latest('id')->value('id')), 'handle']);
     expect($f['thread']->fresh()->assigned_to_user_id)->toBeNull()
         ->and($f['thread']->fresh()->last_assigned_to_user_id)->toBe($f['user']->id)

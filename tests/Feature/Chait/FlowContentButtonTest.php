@@ -3,6 +3,7 @@
 use App\Jobs\Chat\ProcessInboundEvent;
 use App\Jobs\ExpireFlowWait;
 use App\Models\AiSession;
+use App\Models\ChatOperation;
 use App\Models\Contact;
 use App\Models\FlowExecution;
 use App\Models\FlowMessageBatch;
@@ -18,6 +19,8 @@ use App\Services\Flows\FlowGraphValidator;
 use App\Services\Flows\FlowInboundProcessor;
 use App\Services\Flows\FlowMessageGrouping;
 use App\Services\Flows\FlowRuntime;
+use App\Services\Uazapi\UazapiGate;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -54,6 +57,23 @@ function contentButtonFixture(string $kind = 'reply', bool $withWait = true, arr
     return compact('user', 'workspace', 'contact', 'connection', 'thread', 'field', 'graph', 'flow', 'version', 'execution', 'item', 'selection');
 }
 
+test('direct flow sends deferred by quota reuse the existing transport operation', function (string $kind) {
+    config(['chat.enabled' => false]);
+    $f = contentButtonFixture('url', false);
+    if ($kind === 'text') {
+        $graph = $f['graph'];
+        $graph['nodes'][1]['data']['items'] = [['id' => 'deferred-text', 'kind' => 'text', 'text' => 'Wait for quota']];
+        $f['version']->update(['graph' => $graph]);
+    }
+    app(UazapiGate::class)->cooldown('connection:'.$f['connection']->id, 5);
+    contentButtonRun($f);
+    $operation = ChatOperation::where('kind', 'transport')->sole();
+    expect($operation->status)->toBe('pending')
+        ->and($operation->payload['transport'])->toBe($kind === 'text' ? 'text' : 'menu')
+        ->and($f['execution']->fresh()->context['pending_track_id'])->toBe($operation->track_id);
+    Http::assertNothingSent();
+})->with(['text', 'button']);
+
 function contentButtonReply(array $f, array $extra = []): array
 {
     return ['messageid' => 'content-click', 'messageType' => 'ButtonsResponseMessage', 'buttonOrListid' => $f['selection'], 'chatid' => $f['thread']->external_chat_id, 'fromMe' => false, 'messageTimestamp' => now()->timestamp * 1000, ...$extra];
@@ -61,6 +81,10 @@ function contentButtonReply(array $f, array $extra = []): array
 
 function contentButtonRun(array $f): void
 {
+    // Each invocation represents a scheduled job, after the provider pacing window.
+    foreach (['pace', 'human', 'background'] as $key) {
+        Cache::forget('chat-provider:connection:'.$f['connection']->id.':'.$key);
+    }
     app(FlowRuntime::class)->run($f['execution']->id);
 }
 
@@ -308,6 +332,8 @@ test('AI attendance input recognizes a content reply as text without downloading
     $session = new AiSession;
     $session->setRelation('execution', $f['execution']);
     $session->flow_execution_id = $f['execution']->id;
+    Cache::forget('chat-provider:connection:'.$f['connection']->id.':pace');
+    Cache::forget('chat-provider:connection:'.$f['connection']->id.':human');
     $input = app(AiInboundMessage::class)->input($session, 'content-click', 'unused-local-test-key');
     expect($input)->toBe(['video' => false, 'content' => [['type' => 'input_text', 'text' => 'Tenho interesse']]]);
     Http::assertSentCount(1);

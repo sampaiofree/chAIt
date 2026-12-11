@@ -72,7 +72,11 @@ test('workspace admin creates a protected UAZAPI instance and receives its QR co
     $user = User::factory()->create();
     $workspace = $user->fresh()->currentWorkspace;
 
-    $response = $this->actingAs($user)
+    $this->actingAs($user)
+        ->postJson(config('app.url').route('workspaces.uazapi.connect', $workspace, false))
+        ->assertStatus(429)->assertJsonPath('data.status', 'deferred');
+    Cache::forget('chat-provider:connection:'.UazapiConnection::sole()->id.':pace');
+    $response = $this
         ->postJson(config('app.url').route('workspaces.uazapi.connect', $workspace, false))
         ->assertOk()
         ->assertJsonPath('data.status', 'connecting')
@@ -86,6 +90,7 @@ test('workspace admin creates a protected UAZAPI instance and receives its QR co
 
     Http::assertSent(fn (ClientRequest $request) => $request->url() === 'https://api.uazapi.test/instance/create'
         && $request->hasHeader('admintoken', 'admin-test-token'));
+    Http::assertSentCount(3); // Create and webhook are not repeated by the paced connect retry.
 });
 
 test('WhatsApp settings are administrator-only', function () {
@@ -222,6 +227,7 @@ test('avatar absence is cached and can be refreshed on request', function () {
     $this->getJson($url)->assertOk()->assertJsonPath('data.url', null);
     expect($avatarCalls)->toBe(1);
 
+    Cache::forget('chat-provider:connection:'.$connection->id.':pace');
     $this->getJson($url.'?refresh=1')->assertOk()->assertJsonPath('data.url', 'https://cdn.test/avatar.jpg');
     expect($avatarCalls)->toBe(2)
         ->and(data_get($contact->fresh()->profile, 'imagePreview'))->toBe('https://cdn.test/avatar.jpg');
@@ -479,13 +485,18 @@ test('media URLs can be renewed only for messages in the authorized conversation
     $thread = Thread::factory()->create(['workspace_id' => $workspace->id, 'uazapi_connection_id' => $connection->id, 'contact_id' => $contact->id, 'external_chat_id' => '551155501234@s.whatsapp.net']);
 
     $this->actingAs($user)->getJson(route('workspaces.conversations.media', [$workspace, $thread, 'authorized-image']))
+        ->assertStatus(429)->assertJsonPath('data.status', 'deferred');
+    Cache::forget('chat-provider:connection:'.$connection->id.':pace');
+    $this->getJson(route('workspaces.conversations.media', [$workspace, $thread, 'authorized-image']))
         ->assertOk()->assertJsonPath('data.url', 'https://cdn.test/renewed.jpg');
+    Http::assertSentCount(2); // Authorization lookup survives the paced download retry.
 
     Http::fake([
         '*/message/find' => Http::response(['messages' => [[
             'id' => 'other-chat-image', 'chatid' => '551166601234@s.whatsapp.net', 'messageType' => 'image',
         ]]], 200),
     ]);
+    Cache::forget('chat-provider:connection:'.$connection->id.':pace');
     $this->getJson(route('workspaces.conversations.media', [$workspace, $thread, 'other-chat-image']))->assertNotFound();
 });
 
@@ -636,8 +647,7 @@ test('a message received during provider read is not cleared locally', function 
         ->assertStatus(409)
         ->assertJsonPath('data.unread_count', 2)
         ->assertJsonPath('data.unread_version', 3);
-    Http::assertSent(fn (ClientRequest $request) => $request->url() === 'https://api.uazapi.test/chat/read'
-        && $request['read'] === false);
+    Http::assertSentCount(1); // Restoring provider unread is best effort and respects the same pace.
     expect($thread->fresh()->unread_count)->toBe(2);
 });
 
