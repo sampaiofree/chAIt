@@ -1,0 +1,120 @@
+{
+    "recorded_at": "2026-12-11T08:11:44-03:00",
+    "model_sha256": "9519fe3e4a727711bb4fc356eace44d2d6db391b3072812f18d3899bb0ffe707",
+    "runtime_sha256": "ed8769e8679c1254014eebda370ff4627a2538946eae0034e9ec2f95e5a0f1e3",
+    "cleanup_sha256": "2ec98475b53c26a52754609c4e53a2fef8dfb29838340764d899f88ed22d5a79",
+    "benchmark_sha256": "635011d522653db01bd08a8ee4e6a92e84beba5673bcb40409c3d5a979838c7c",
+    "php": "8.5.1",
+    "postgresql": "15.15 (Homebrew)",
+    "scope": "Local ProcessFlowExecution::handle only, start -> waiting_reply; real commits; isolated chait_test schema; no HTTP, queue wait or intentional block delays; not a production load test.",
+    "samples_per_scenario": 100,
+    "warmup_per_scenario": 10,
+    "postgresql_lock_wait_ms": null,
+    "lock_wait_note": "No concurrent contenders; production lock wait requires a separate observation.",
+    "scenarios": {
+        "no_pending": {
+            "wall_ms": {
+                "p50": 8.6338,
+                "p95": 8.8973,
+                "mean": 8.6726
+            },
+            "sql_queries": {
+                "p50": 49,
+                "p95": 49,
+                "mean": 49
+            },
+            "sql_ms": {
+                "p50": 4.95,
+                "p95": 5.05,
+                "mean": 4.9519
+            },
+            "cpu_ms": {
+                "p50": 4.816,
+                "p95": 4.887,
+                "mean": 4.8313
+            },
+            "peak_php_mb": {
+                "p50": 39.7167,
+                "p95": 39.7341,
+                "mean": 39.7171
+            },
+            "peak_increment_kb": {
+                "p50": 85.9531,
+                "p95": 85.9531,
+                "mean": 85.9531
+            },
+            "handler_occupancy_total_ms": 867.2554,
+            "pending_deletions_after_handler": 0
+        },
+        "10_protected_assets": {
+            "wall_ms": {
+                "p50": 21.3045,
+                "p95": 23.8724,
+                "mean": 22.7388
+            },
+            "sql_queries": {
+                "p50": 119,
+                "p95": 119,
+                "mean": 119
+            },
+            "sql_ms": {
+                "p50": 11.71,
+                "p95": 13.14,
+                "mean": 12.5383
+            },
+            "cpu_ms": {
+                "p50": 11.617,
+                "p95": 13.048,
+                "mean": 12.0904
+            },
+            "peak_php_mb": {
+                "p50": 40.9615,
+                "p95": 40.9789,
+                "mean": 40.9619
+            },
+            "peak_increment_kb": {
+                "p50": 187.5781,
+                "p95": 187.5781,
+                "mean": 187.5788
+            },
+            "handler_occupancy_total_ms": 2273.8806,
+            "pending_deletions_after_handler": 10
+        },
+        "10_deletable_assets": {
+            "wall_ms": {
+                "p50": 22.6971,
+                "p95": 23.2191,
+                "mean": 22.7498
+            },
+            "sql_queries": {
+                "p50": 149,
+                "p95": 149,
+                "mean": 149
+            },
+            "sql_ms": {
+                "p50": 12.5,
+                "p95": 12.84,
+                "mean": 12.5315
+            },
+            "cpu_ms": {
+                "p50": 13.172,
+                "p95": 13.372,
+                "mean": 13.1935
+            },
+            "peak_php_mb": {
+                "p50": 40.9951,
+                "p95": 41.0125,
+                "mean": 40.9955
+            },
+            "peak_increment_kb": {
+                "p50": 176.4219,
+                "p95": 176.4219,
+                "mean": 176.4223
+            },
+            "handler_occupancy_total_ms": 2274.9766,
+            "pending_deletions_after_handler": 0
+        }
+    },
+    "cleanup_command_after_each_scenario": "passed",
+    "http_calls": 0
+}

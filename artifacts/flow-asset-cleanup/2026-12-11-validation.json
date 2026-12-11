@@ -1,0 +1,102 @@
+{
+    "date": "2026-12-11",
+    "timezone": "America/Sao_Paulo",
+    "baseline_commit": "3adf02a5c194c2ffe9026c7740713ca2c0d4ec51",
+    "change": "Removed only the status-change cleanup callback and unused imports from FlowExecution. Existing cleanup command, request() triggers and reference protections preserved.",
+    "initial_measurement": "2026-12-11-initial-before.json was recorded before changing the model.",
+    "comparison_method": "Sequential runs without the test suite running concurrently. The controlled baseline preloaded the original model from HEAD; runtime, cleanup, benchmark, PHP and PostgreSQL were identical. JSON files include source hashes.",
+    "baseline_command": "git show 3adf02a5c194c2ffe9026c7740713ca2c0d4ec51:app/Models/FlowExecution.php > /tmp/chait-FlowExecution-before.php",
+    "baseline_run_command": "php -r 'require \"vendor/autoload.php\"; require \"/tmp/chait-FlowExecution-before.php\"; $argv=[\"tests/Performance/flow-asset-cleanup.php\",100]; require \"tests/Performance/flow-asset-cleanup.php\";'",
+    "updated_run_command": "php tests/Performance/flow-asset-cleanup.php 100",
+    "comparison": {
+        "no_pending": {
+            "handler_p95_ms": {
+                "before": 9.1396,
+                "after": 9.266
+            },
+            "sql_queries_per_handler": {
+                "before": 49,
+                "after": 48
+            },
+            "handler_occupancy_total_ms_for_100_samples": {
+                "before": 876.261,
+                "after": 866.9735
+            },
+            "peak_incremental_php_allocation_p95_kb": {
+                "before": 85.9609,
+                "after": 85.9531
+            }
+        },
+        "10_protected_assets": {
+            "handler_p95_ms": {
+                "before": 21.8247,
+                "after": 9.2061
+            },
+            "sql_queries_per_handler": {
+                "before": 119,
+                "after": 48
+            },
+            "handler_occupancy_total_ms_for_100_samples": {
+                "before": 2139.925,
+                "after": 867.0699
+            },
+            "peak_incremental_php_allocation_p95_kb": {
+                "before": 187.5859,
+                "after": 85.9531
+            }
+        },
+        "10_deletable_assets": {
+            "handler_p95_ms": {
+                "before": 23.7535,
+                "after": 7.7796
+            },
+            "sql_queries_per_handler": {
+                "before": 149,
+                "after": 48
+            },
+            "handler_occupancy_total_ms_for_100_samples": {
+                "before": 2299.8299,
+                "after": 756.428
+            },
+            "peak_incremental_php_allocation_p95_kb": {
+                "before": 176.4297,
+                "after": 85.9531
+            }
+        }
+    },
+    "interpretation": "No material latency improvement without pending deletions. With pending deletions the work moved out of the handler; it still runs in maintenance. PHP incremental allocation decreased in those scenarios, but overall process peaks remained around 40 MB; no worker RSS savings claim.",
+    "validation": {
+        "existing_targeted_tests_before_change": {
+            "passed": 9,
+            "assertions": 31
+        },
+        "regression_before_change": "The new deferred-deletion regression failed as expected; the other seven cleanup cases passed.",
+        "backend": {
+            "command": "php -d memory_limit=512M vendor/bin/pest --compact",
+            "passed": 981,
+            "assertions": 5627,
+            "duration_seconds": 69.08
+        },
+        "runner_note": "The first whole-suite attempt exceeded the CLI default 128 MB. Only the test process was rerun with 512 MB; no application memory configuration changed.",
+        "changed_php_files_pint": "passed",
+        "git_diff_check": "passed",
+        "global_pint": {
+            "result": "failed on seven unchanged files; kept outside this change",
+            "files": [
+                "app/Http/Controllers/Settings/ContactDataController.php",
+                "app/Http/Controllers/Workspace/SequenceController.php",
+                "app/Http/Controllers/Workspace/LeadController.php",
+                "app/Http/Controllers/Workspace/FlowController.php",
+                "app/Services/Contacts/LeadDeletion.php",
+                "tests/Feature/Chait/FlowTransportTest.php",
+                "tests/Feature/Chait/AutomationPauseTest.php"
+            ]
+        },
+        "active_media_protection": "passed for running, waiting_reply, waiting_ai and waiting_menu",
+        "eligible_media_deleted_by_command": "passed",
+        "production_scheduler": "pending; user will validate personally",
+        "production_metrics": "not collected",
+        "postgresql_lock_wait": "not measured; requires concurrent load/production observation",
+        "production_deployment": "not performed"
+    }
+}

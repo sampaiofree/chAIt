@@ -88,7 +88,9 @@ class AiActionService
                     return $this->contact($session);
                 }
 
-                return ['status' => $previous->result === 'pending' ? 'uncertain' : $previous->result];
+                return ['status' => $previous->result === 'pending'
+                    ? ($name === 'enviar_midia' ? app(AiMediaResult::class)->pending($session, $resourceId) : 'uncertain')
+                    : $previous->result];
             }
             $status = 'denied';
             if ($valid && $name !== 'enviar_midia') {
@@ -110,7 +112,7 @@ class AiActionService
                 $result = ['status' => 'uncertain'];
                 throw $exception;
             } finally {
-                DB::table('ai_session_actions')->where('ai_session_id', $session->id)->where('call_id', $call['call_id'])
+                DB::table('ai_session_actions')->where('ai_session_id', $session->id)->where('call_id', $call['call_id'])->where('result', 'pending')
                     ->update(['result' => $result['status'], 'updated_at' => now()]);
             }
         }
@@ -201,13 +203,10 @@ class AiActionService
         if (! AiSessionState::current($session) || ! collect($this->configuration($session)['ai_media'] ?? [])->contains('asset_id', $assetId)) {
             return 'denied';
         }
-        $asset = FlowAsset::where('workspace_id', $session->workspace_id)->where('flow_id', $session->execution->flow_id)->find($assetId);
-        if (config('chat.enabled') && $asset) {
-            $execution = $session->execution;
-            app(ChatOperations::class)->transport($execution->connection, 'asset', ['asset_id' => $asset->id, 'to' => $execution->thread->external_chat_id ?: $execution->contact->phone, 'media_type' => FlowMedia::type($asset->mime_type), 'track_id' => 'ai-media-'.$session->id.'-'.$assetId]);
-
-            return 'pending';
+        if (DB::table('ai_session_media_attempts')->where('ai_session_id', $session->id)->where('asset_id', $assetId)->exists()) {
+            return 'already_attempted';
         }
+        $asset = FlowAsset::where('workspace_id', $session->workspace_id)->where('flow_id', $session->execution->flow_id)->find($assetId);
         try {
             if (! $asset) {
                 return 'unavailable';
@@ -237,10 +236,16 @@ class AiActionService
             if (AiSessionState::current($session)) {
                 $execution = $session->execution;
                 $to = $execution->thread->external_chat_id ?: $execution->contact->phone;
+                if (config('chat.enabled')) {
+                    app(ChatOperations::class)->transport($execution->connection, 'asset', ['asset_id' => $asset->id, 'to' => $to, 'media_type' => FlowMedia::type($asset->mime_type), 'track_id' => $trackId], $execution);
+                    $status = 'pending';
+
+                    return $status;
+                }
                 try {
                     $message = $this->uazapi->sendMedia($execution->connection, $to, 'data:'.$asset->mime_type.';base64,'.base64_encode($bytes),
                         FlowMedia::type($asset->mime_type), null, $asset->original_name, $asset->mime_type, $trackId, $budget);
-                    $status = $this->mediaResult($message);
+                    $status = app(AiMediaResult::class)->status($message);
                 } catch (UazapiDeferredException) {
                     app(ChatOperations::class)->transport($execution->connection, 'asset', ['asset_id' => $asset->id, 'to' => $to, 'media_type' => FlowMedia::type($asset->mime_type), 'track_id' => $trackId], $execution);
                     $status = 'pending';
@@ -257,7 +262,7 @@ class AiActionService
                         // WhatsApp may canonicalize Brazilian numbers; reconcile by our unique tracking ID.
                         $found = $this->uazapi->messages($execution->connection, '', 0, $trackId, $budget);
                         $message = $found['messages'][0] ?? $found['data'][0] ?? $found['items'][0] ?? [];
-                        $status = isset($message['track_id']) && $message['track_id'] !== $trackId ? 'uncertain' : $this->mediaResult($message);
+                        $status = isset($message['track_id']) && $message['track_id'] !== $trackId ? 'uncertain' : app(AiMediaResult::class)->status($message);
                     } catch (AiTurnLimitException $exception) {
                         throw $exception;
                     } catch (Throwable) {
@@ -266,22 +271,11 @@ class AiActionService
                 }
             }
         } finally {
-            DB::table('ai_session_media_attempts')->where('ai_session_id', $session->id)->where('asset_id', $assetId)
+            DB::table('ai_session_media_attempts')->where('ai_session_id', $session->id)->where('asset_id', $assetId)->where('result', 'pending')
                 ->update(['result' => $status, 'updated_at' => now()]);
         }
 
         return $status;
-    }
-
-    private function mediaResult(array $response): string
-    {
-        $message = is_array($response['message'] ?? null) ? $response['message'] : $response;
-        $state = strtolower((string) ($message['status'] ?? ''));
-        if (in_array($state, ['failed', 'canceled', 'cancelled', 'error'], true)) {
-            return 'failed';
-        }
-
-        return (! empty($message['id']) || ! empty($message['messageid'])) && ! in_array($state, ['queued', 'pending'], true) ? 'sent' : 'uncertain';
     }
 
     private function record(AiSession $session, string $callId, string $action, ?int $resourceId, string $result): void

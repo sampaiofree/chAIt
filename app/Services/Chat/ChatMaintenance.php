@@ -3,6 +3,8 @@
 namespace App\Services\Chat;
 
 use App\Jobs\Chat\ProcessChatOperation;
+use App\Jobs\ProcessAiTurn;
+use App\Models\AiSession;
 use App\Models\ChatOperation;
 use App\Models\Message;
 use App\Models\UazapiConnection;
@@ -15,6 +17,9 @@ class ChatMaintenance
 {
     public function recover(): void
     {
+        AiSession::where('status', 'active')->where('expires_at', '>', now())
+            ->whereHas('execution', fn ($query) => $query->whereNotNull('context->ai_pending_tool'))
+            ->eachById(fn ($session) => ProcessAiTurn::dispatch($session->id)->afterCommit());
         UazapiInbox::where('status', 'pending')->where('expires_at', '>', now())->where(fn ($q) => $q->whereNull('dispatched_at')->orWhere('dispatched_at', '<', now()->subMinutes(2)))->eachById(fn ($inbox) => app(InboundEvents::class)->dispatch($inbox));
         ChatOperation::where('status', 'pending')->where('expires_at', '>', now())->where(fn ($q) => $q->whereNull('dispatched_at')->orWhere('dispatched_at', '<', now()->subMinutes(4)))->eachById(fn ($operation) => app(ChatOperations::class)->dispatch($operation));
         ChatOperation::where('status', 'confirmation_pending')->whereNotNull('thread_id')->whereNotNull('track_id')

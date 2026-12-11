@@ -8,6 +8,8 @@ class AiTurnBudget
 
     private int $calls = 0;
 
+    private float $carriedSeconds = 0;
+
     public function __construct()
     {
         $this->started = hrtime(true) / 1e9;
@@ -15,7 +17,7 @@ class AiTurnBudget
 
     public function timeout(float $maximum): float
     {
-        $remaining = 150 - (hrtime(true) / 1e9 - $this->started);
+        $remaining = 150 - $this->elapsed();
         if ($remaining <= 0) {
             throw new AiTurnLimitException('ai_turn_time_limit');
         }
@@ -29,5 +31,21 @@ class AiTurnBudget
         if (++$this->calls > 20) {
             throw new AiTurnLimitException('ai_turn_action_limit');
         }
+    }
+
+    public function toolCalls(): int
+    {
+        return $this->calls;
+    }
+
+    public function elapsed(): float
+    {
+        return $this->carriedSeconds + (hrtime(true) / 1e9 - $this->started);
+    }
+
+    public function restore(int $calls, float $elapsed): void
+    {
+        $this->calls = $calls;
+        $this->carriedSeconds = $elapsed;
     }
 }

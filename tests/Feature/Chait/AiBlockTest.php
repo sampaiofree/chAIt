@@ -1,9 +1,11 @@
 <?php
 
+use App\Jobs\Chat\ProcessChatOperation;
 use App\Jobs\CleanupAiSession;
 use App\Jobs\ExpireAiSession;
 use App\Jobs\ProcessAiTurn;
 use App\Models\AiSession;
+use App\Models\ChatOperation;
 use App\Models\Contact;
 use App\Models\FlowAsset;
 use App\Models\Thread;
@@ -11,6 +13,9 @@ use App\Models\UazapiConnection;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Models\WorkspaceOpenAiIntegration;
+use App\Services\Chat\ChatMaintenance;
+use App\Services\Chat\ChatPublisher;
+use App\Services\Chat\MessagePersistenceService;
 use App\Services\Flows\AiActionService;
 use App\Services\Flows\AiInboundMessage;
 use App\Services\Flows\AiInitialContext;
@@ -21,6 +26,8 @@ use App\Services\Flows\FlowAutomationControl;
 use App\Services\Flows\FlowGraphValidator;
 use App\Services\Flows\FlowInboundProcessor;
 use App\Services\Flows\FlowRuntime;
+use App\Services\Uazapi\UazapiClient;
+use App\Services\Uazapi\UazapiDeferredException;
 use App\Services\Uazapi\UazapiGate;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Contracts\Cache\LockTimeoutException;
@@ -1130,4 +1137,215 @@ test('failed final messages follow continue instead of the chosen output', funct
     app(AiSessionService::class)->process(AiSession::sole()->id, null);
     expect(AiSession::sole()->end_reason)->toBe('transport_rejected')->and($execution->fresh()->status)->toBe('completed');
     expect(DB::table('flow_events')->where('flow_execution_id', $execution->id)->where('event_type', 'ai_exit')->count())->toBe(1);
+});
+
+test('async assistant waits for the media outcome and resumes the original call once', function (bool $rejected, string $expected) {
+    config(['chat.enabled' => true]);
+    $f = assistantFixture();
+    assistantFake([
+        assistantCall('enviar_midia', ['asset_id' => $f['asset']->id], 'async-media'),
+        assistantCall('enviar_midia', ['asset_id' => $f['asset']->id], 'repeat-media'),
+        assistantText('Resultado recebido.'),
+    ], $rejected ? ['api.uazapi.test/send/media' => Http::response([], 422)] : []);
+    $service = app(AiSessionService::class);
+    $service->process($f['session']->id, null);
+    $operation = ChatOperation::sole();
+    expect($operation->flow_execution_id)->toBe($f['execution']->id)
+        ->and(DB::table('ai_session_media_attempts')->value('result'))->toBe('pending')
+        ->and($f['execution']->fresh()->context['ai_pending_tool']['call']['call_id'])->toBe('async-media');
+    expect(collect(Http::recorded())->filter(fn ($call) => str_ends_with($call[0]->url(), '/responses')))->toHaveCount(1);
+    Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/send/media'));
+    // Duplicate wakeups and a later lead message must not advance the conversation.
+    $service->process($f['session']->id, null);
+    $service->process($f['session']->id, 'later-input');
+    expect(DB::table('ai_session_inputs')->count())->toBe(0)->and($f['session']->fresh()->message_count)->toBe(0);
+    expect(assistantAction($f, 'enviar_midia', ['asset_id' => $f['asset']->id], 'async-media')['status'])->toBe('pending');
+    (new ProcessChatOperation($operation->id))->handle(app(UazapiClient::class), app(ChatPublisher::class));
+    expect(DB::table('ai_session_media_attempts')->value('result'))->toBe($expected)
+        ->and(DB::table('ai_session_actions')->where('call_id', 'async-media')->value('result'))->toBe($expected);
+    $service->process($f['session']->id, null);
+    $service->process($f['session']->id, null);
+    (new ProcessChatOperation($operation->id))->handle(app(UazapiClient::class), app(ChatPublisher::class));
+    expect($f['session']->fresh()->status)->toBe('active')
+        ->and($f['execution']->fresh()->context)->not->toHaveKey('ai_pending_tool')
+        ->and(DB::table('ai_session_media_attempts')->count())->toBe(1);
+    Http::assertSent(fn ($request) => str_ends_with($request->url(), '/responses')
+        && ($request['input'][0]['call_id'] ?? '') === 'async-media'
+        && json_decode($request['input'][0]['output'], true)['status'] === $expected
+        && $request['conversation'] === 'conv-assistant');
+    Http::assertSent(fn ($request) => str_ends_with($request->url(), '/responses')
+        && ($request['input'][0]['call_id'] ?? '') === 'repeat-media'
+        && json_decode($request['input'][0]['output'], true)['status'] === 'already_attempted');
+    expect(collect(Http::recorded())->filter(fn ($call) => str_ends_with($call[0]->url(), '/send/media')))->toHaveCount(1);
+    // The assistant's final text must also reach the queue without an ambient execution context.
+    $textOperation = ChatOperation::where('track_id', 'like', 'ai-'.$f['session']->id.'-%')->sole();
+    (new ProcessChatOperation($textOperation->id))->handle(app(UazapiClient::class), app(ChatPublisher::class));
+    Http::assertSent(fn ($request) => str_ends_with($request->url(), '/send/text') && $request['text'] === 'Resultado recebido.');
+})->with([[false, 'sent'], [true, 'failed']]);
+
+test('async assistant returns uncertain at the deadline and cancels an unsent operation', function (bool $started) {
+    config(['chat.enabled' => true]);
+    $f = assistantFixture();
+    assistantFake([assistantCall('enviar_midia', ['asset_id' => $f['asset']->id], 'timeout-media'), assistantText('Não consegui confirmar o envio.')], [
+        'api.uazapi.test/send/media' => Http::response(['id' => 'queued-id', 'status' => 'queued']),
+    ]);
+    $service = app(AiSessionService::class);
+    $service->process($f['session']->id, null);
+    $operation = ChatOperation::sole();
+    if ($started) {
+        (new ProcessChatOperation($operation->id))->handle(app(UazapiClient::class), app(ChatPublisher::class));
+        expect($operation->fresh()->status)->toBe('confirmation_pending');
+    }
+    $service->process($f['session']->id, null);
+    expect(collect(Http::recorded())->filter(fn ($call) => str_ends_with($call[0]->url(), '/responses')))->toHaveCount(1);
+    $this->travel(121)->seconds();
+    $service->process($f['session']->id, null);
+    expect(DB::table('ai_session_media_attempts')->value('result'))->toBe('uncertain')
+        ->and($operation->fresh()->status)->toBe($started ? 'confirmation_pending' : 'cancelled');
+    Http::assertSent(fn ($request) => str_ends_with($request->url(), '/responses')
+        && ($request['input'][0]['call_id'] ?? '') === 'timeout-media'
+        && json_decode($request['input'][0]['output'], true)['status'] === 'uncertain');
+    (new ProcessChatOperation($operation->id))->handle(app(UazapiClient::class), app(ChatPublisher::class));
+    expect(collect(Http::recorded())->filter(fn ($call) => str_ends_with($call[0]->url(), '/send/media')))->toHaveCount($started ? 1 : 0);
+    expect(assistantAction($f, 'enviar_midia', ['asset_id' => $f['asset']->id], 'retry')['status'])->toBe('already_attempted');
+})->with([false, true]);
+
+test('async media is confirmed by reconciliation without replaying transport', function (bool $webhook) {
+    config(['chat.enabled' => true]);
+    $f = assistantFixture();
+    $track = 'ai-media-'.$f['session']->id.'-'.$f['asset']->id;
+    $confirmed = ['id' => 'confirmed-id', 'status' => 'sent', 'chatid' => $f['thread']->external_chat_id, 'track_id' => $track];
+    assistantFake([assistantCall('enviar_midia', ['asset_id' => $f['asset']->id], 'reconcile-media'), assistantText()], [
+        'api.uazapi.test/send/media' => Http::response([], 504),
+        'api.uazapi.test/message/find' => Http::response(['messages' => [$confirmed]]),
+    ]);
+    $service = app(AiSessionService::class);
+    $service->process($f['session']->id, null);
+    $operation = ChatOperation::sole();
+    (new ProcessChatOperation($operation->id))->handle(app(UazapiClient::class), app(ChatPublisher::class));
+    expect($operation->fresh()->status)->toBe('confirmation_pending');
+    if ($webhook) {
+        app(MessagePersistenceService::class)->store($f['thread'], [...$confirmed, 'fromMe' => true]);
+    } else {
+        (new ProcessChatOperation($operation->id))->handle(app(UazapiClient::class), app(ChatPublisher::class));
+    }
+    $service->process($f['session']->id, null);
+    expect(DB::table('ai_session_media_attempts')->value('result'))->toBe('sent');
+    Http::assertSent(fn ($request) => str_ends_with($request->url(), '/responses')
+        && ($request['input'][0]['call_id'] ?? '') === 'reconcile-media'
+        && json_decode($request['input'][0]['output'], true)['status'] === 'sent');
+    expect(collect(Http::recorded())->filter(fn ($call) => str_ends_with($call[0]->url(), '/send/media')))->toHaveCount(1);
+})->with([false, true]);
+
+test('async media remains reserved across quota deferrals and lost wakeups are recoverable', function () {
+    config(['chat.enabled' => true]);
+    $f = assistantFixture();
+    assistantFake([assistantCall('enviar_midia', ['asset_id' => $f['asset']->id], 'deferred-media'), assistantText()]);
+    $service = app(AiSessionService::class);
+    $service->process($f['session']->id, null);
+    $operation = ChatOperation::sole();
+    $client = Mockery::mock(UazapiClient::class);
+    $client->shouldReceive('sendMedia')->once()->andThrow(new UazapiDeferredException(3, 'quota'));
+    (new ProcessChatOperation($operation->id))->handle($client, app(ChatPublisher::class));
+    expect($operation->fresh()->status)->toBe('pending')
+        ->and(DB::table('ai_session_media_attempts')->count())->toBe(1)
+        ->and(DB::table('ai_session_media_attempts')->value('result'))->toBe('pending');
+    expect(assistantAction($f, 'enviar_midia', ['asset_id' => $f['asset']->id], 'new-call')['status'])->toBe('already_attempted');
+    Queue::fake();
+    app(ChatMaintenance::class)->recover();
+    Queue::assertPushed(ProcessAiTurn::class, fn ($job) => $job->sessionId === $f['session']->id && $job->providerMessageId === null);
+    (new ProcessChatOperation($operation->id))->handle(app(UazapiClient::class), app(ChatPublisher::class));
+    $service->process($f['session']->id, null);
+    expect(DB::table('ai_session_media_attempts')->value('result'))->toBe('sent');
+});
+
+test('async assistant validates media before reserving and never sends after session invalidation', function (bool $missing) {
+    config(['chat.enabled' => true]);
+    $f = assistantFixture();
+    assistantFake([assistantCall('enviar_midia', ['asset_id' => $f['asset']->id], 'guarded-media'), assistantText()]);
+    if ($missing) {
+        Storage::disk('local')->delete($f['asset']->path);
+    }
+    app(AiSessionService::class)->process($f['session']->id, null);
+    if ($missing) {
+        expect(DB::table('ai_session_media_attempts')->count())->toBe(0);
+        expect(ChatOperation::where('track_id', 'like', 'ai-media-%')->count())->toBe(0);
+    } else {
+        $operation = ChatOperation::sole();
+        $f['session']->update(['status' => 'interrupted']);
+        (new ProcessChatOperation($operation->id))->handle(app(UazapiClient::class), app(ChatPublisher::class));
+        app(AiSessionService::class)->process($f['session']->id, null);
+        expect($operation->fresh()->status)->toBe('cancelled');
+        expect(collect(Http::recorded())->filter(fn ($call) => str_ends_with($call[0]->url(), '/responses')))->toHaveCount(1);
+    }
+    Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/send/media'));
+})->with([false, true]);
+
+test('a synchronous media quota deferral resumes through the same durable tool result', function () {
+    $f = assistantFixture();
+    assistantFake([assistantCall('enviar_midia', ['asset_id' => $f['asset']->id], 'direct-deferred'), assistantText()]);
+    $gateCalls = 0;
+    $this->mock(UazapiGate::class)->shouldReceive('acquire')->andReturnUsing(function () use (&$gateCalls) {
+        if (++$gateCalls === 1) {
+            throw new UazapiDeferredException(2, 'quota');
+        }
+
+        return fn () => null;
+    });
+    $service = app(AiSessionService::class);
+    $service->process($f['session']->id, null);
+    $operation = ChatOperation::where('kind', 'transport')->sole();
+    expect(DB::table('ai_session_media_attempts')->value('result'))->toBe('pending');
+    expect(collect(Http::recorded())->filter(fn ($call) => str_ends_with($call[0]->url(), '/responses')))->toHaveCount(1);
+    (new ProcessChatOperation($operation->id))->handle(app(UazapiClient::class), app(ChatPublisher::class));
+    $service->process($f['session']->id, null);
+    Http::assertSent(fn ($request) => str_ends_with($request->url(), '/responses')
+        && ($request['input'][0]['call_id'] ?? '') === 'direct-deferred'
+        && json_decode($request['input'][0]['output'], true)['status'] === 'sent');
+    expect(collect(Http::recorded())->filter(fn ($call) => str_ends_with($call[0]->url(), '/send/media')))->toHaveCount(1);
+    expect($f['execution']->fresh()->context)->not->toHaveKey('ai_pending_tool');
+});
+
+test('async resumption preserves the twenty action limit across workers', function () {
+    config(['chat.enabled' => true]);
+    $f = assistantFixture();
+    assistantFake([
+        ...array_map(fn ($id) => assistantCall('consultar_contato', [], 'read-'.$id), range(1, 19)),
+        assistantCall('enviar_midia', ['asset_id' => $f['asset']->id], 'twentieth-action'),
+        assistantCall('enviar_midia', ['asset_id' => $f['asset']->id], 'excess-action'),
+    ]);
+    $service = app(AiSessionService::class);
+    $service->process($f['session']->id, null);
+    expect($f['execution']->fresh()->context['ai_pending_tool']['tool_calls'])->toBe(20);
+    $operation = ChatOperation::sole();
+    (new ProcessChatOperation($operation->id))->handle(app(UazapiClient::class), app(ChatPublisher::class));
+    $service->process($f['session']->id, null);
+    expect($f['session']->fresh()->status)->toBe('handed_off')
+        ->and($f['session']->fresh()->end_reason)->toBe('ai_turn_action_limit')
+        ->and(DB::table('ai_session_actions')->where('call_id', 'excess-action')->exists())->toBeFalse()
+        ->and(DB::table('ai_session_media_attempts')->count())->toBe(1);
+});
+
+test('async resumption keeps the inbound turn identity and counts the input only once', function () {
+    config(['chat.enabled' => true]);
+    $f = assistantFixture(['ai_max_messages' => 1, 'ai_limit_action' => 'continue']);
+    $f['session']->update(['remote_conversation_id' => 'conv-existing']);
+    assistantFake([
+        assistantCall('enviar_midia', ['asset_id' => $f['asset']->id], 'incoming-media'),
+        assistantCall('concluir_bloco_ia', ['saida' => 'atendimento_humanizado'], 'finish'),
+    ], ['api.uazapi.test/message/find' => Http::response(['messages' => [[
+        'id' => 'original-input', 'chatid' => $f['thread']->external_chat_id, 'messageType' => 'text', 'text' => 'Envie o catálogo', 'fromMe' => false,
+    ]]])]);
+    $service = app(AiSessionService::class);
+    $service->process($f['session']->id, 'original-input');
+    $service->process($f['session']->id, 'original-input');
+    expect($f['session']->fresh()->message_count)->toBe(1)
+        ->and($f['execution']->fresh()->context['ai_pending_tool']['turn_id'])->toBe('original-input');
+    $operation = ChatOperation::sole();
+    (new ProcessChatOperation($operation->id))->handle(app(UazapiClient::class), app(ChatPublisher::class));
+    $service->process($f['session']->id, null);
+    expect($f['session']->fresh()->status)->toBe('completed')
+        ->and($f['session']->fresh()->end_reason)->toBe('message_limit')
+        ->and($f['session']->fresh()->message_count)->toBe(1)
+        ->and(DB::table('ai_session_inputs')->count())->toBe(1);
 });

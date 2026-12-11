@@ -16,6 +16,8 @@ use App\Services\Chat\ChatPublisher;
 use App\Services\Chat\MessagePersistenceService;
 use App\Services\Chat\TransportContext;
 use App\Services\Contacts\ContactReset;
+use App\Services\Flows\AiMediaResult;
+use App\Services\Flows\AiSessionState;
 use App\Services\Flows\FlowExecutionManager;
 use App\Services\Flows\FlowMedia;
 use App\Services\Flows\FlowRuntime;
@@ -93,6 +95,7 @@ class ProcessChatOperation implements ShouldQueue
             }
             if ($operation->expires_at->isPast()) {
                 $operation->update(['status' => 'expired', 'payload' => null]);
+                app(AiMediaResult::class)->complete($operation, 'expired', []);
 
                 return;
             }
@@ -121,8 +124,12 @@ class ProcessChatOperation implements ShouldQueue
                 $connection = $thread->uazapiConnection;
                 abort_unless($connection && $connection->status === 'connected', 409);
                 if (str_starts_with((string) $operation->track_id, 'ai-media-')) {
-                    preg_match('/^ai-media-([0-9]+)-/', $operation->track_id, $matches);
-                    if (! isset($matches[1]) || AiSession::whereKey($matches[1])->value('status') !== 'active') {
+                    preg_match('/^ai-media-([0-9]+)-([0-9]+)$/', $operation->track_id, $matches);
+                    $session = isset($matches[1]) ? AiSession::find($matches[1]) : null;
+                    $attempt = $session ? DB::table('ai_session_media_attempts')->where('ai_session_id', $session->id)->where('asset_id', $matches[2])->first() : null;
+                    if (! $session || ! AiSessionState::current($session) || $session->flow_execution_id !== $operation->flow_execution_id
+                        || $session->thread_id !== $operation->thread_id || $session->uazapi_connection_id !== $operation->uazapi_connection_id
+                        || ! $attempt || app(AiMediaResult::class)->pending($session, (int) $matches[2]) !== 'pending') {
                         $this->settle($operation, 'cancelled', [], $publisher);
 
                         return;
@@ -133,7 +140,13 @@ class ProcessChatOperation implements ShouldQueue
                     'menu' => $client->sendMenu($connection, $payload['to'], $payload['format'], $payload['question'], $payload['choices'], $payload['list_button'], $operation->track_id),
                     'asset' => $this->asset($operation, $thread, $payload, $client),
                 };
-                $this->settle($operation, 'completed', ['message' => $message], $publisher);
+                $status = 'completed';
+                if (str_starts_with((string) $operation->track_id, 'ai-media-')) {
+                    $status = match (app(AiMediaResult::class)->status($message)) {
+                        'sent' => 'completed', 'failed' => 'failed', default => 'confirmation_pending',
+                    };
+                }
+                $this->settle($operation, $status, ['message' => $message], $publisher);
 
                 return;
             }
@@ -248,6 +261,11 @@ class ProcessChatOperation implements ShouldQueue
                 continue;
             }
             $message = app(MessagePersistenceService::class)->store($thread, [...$item, 'fromMe' => true]);
+            if ($message && $message->lifecycle_status === 'failed') {
+                $this->settle($operation, 'failed', [], $publisher);
+
+                return;
+            }
             if ($message && ($message->external_message_id || $message->provider_message_id) && in_array($message->lifecycle_status, ['sent', 'delivered', 'read', 'played'], true)) {
                 $this->settle($operation, 'completed', ['data' => ['sent' => true, 'status' => $message->lifecycle_status, 'message' => app(MessagePersistenceService::class)->serialize($message, $thread)]], $publisher);
 
@@ -268,6 +286,7 @@ class ProcessChatOperation implements ShouldQueue
     {
         $payload = $operation->payload ?? [];
         $operation->update(['status' => $status, 'payload' => in_array($status, ['completed', 'cancelled'], true) ? null : $operation->payload, 'error_code' => $status === 'failed' ? 'operation_failed' : null]);
+        app(AiMediaResult::class)->complete($operation, $status, $result);
         if (in_array($status, ['completed', 'cancelled'], true) && isset($payload['file_path'])) {
             Storage::disk('local')->delete($payload['file_path']);
         }

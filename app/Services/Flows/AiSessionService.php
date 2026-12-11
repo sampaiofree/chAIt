@@ -90,6 +90,19 @@ class AiSessionService
 
                 return;
             }
+            $pendingTool = $session->execution->context['ai_pending_tool'] ?? null;
+            if ($pendingTool !== null && $messageId !== null) {
+                // Keep later input unconsumed while the remote conversation awaits a tool result.
+                if ($batchId === null) {
+                    ProcessAiTurn::dispatch($sessionId, $messageId, $inboxId)->delay(5);
+                }
+
+                return;
+            }
+            if ($pendingTool !== null) {
+                $turnId = $pendingTool['turn_id'];
+                $budget->restore($pendingTool['tool_calls'], $pendingTool['elapsed'] ?? 0);
+            }
             $node = collect($session->execution->version->graph['nodes'])->firstWhere('id', $session->node_id);
             $data = $node['data'] ?? [];
             $key = WorkspaceOpenAiIntegration::where('workspace_id', $session->workspace_id)->first()?->api_key;
@@ -98,14 +111,14 @@ class AiSessionService
 
                 return;
             }
-            if ($messageId !== null && $session->remote_conversation_id === null) {
+            if ($pendingTool === null && $messageId !== null && $session->remote_conversation_id === null) {
                 if ($batchId === null) {
                     ProcessAiTurn::dispatch($sessionId, $messageId, $inboxId)->delay(2);
                 }
 
                 return;
             }
-            if ($messageId !== null) {
+            if ($pendingTool === null && $messageId !== null) {
                 $inserted = DB::transaction(function () use ($batchId, $session, $messageIds, $messageId): int {
                     if ($batchId !== null && ! FlowMessageBatch::whereKey($batchId)->whereNull('started_at')->update(['started_at' => now()])) {
                         return 0;
@@ -156,7 +169,7 @@ class AiSessionService
                     return;
                 }
                 $input = array_values($inbound['content']);
-            } else {
+            } elseif ($pendingTool === null) {
                 if ($session->remote_conversation_id !== null) {
                     return;
                 }
@@ -188,7 +201,19 @@ class AiSessionService
                         DB::table('ai_session_inputs')->insertOrIgnore(['ai_session_id' => $session->id, 'provider_message_id' => $initialId, 'created_at' => now(), 'updated_at' => now()]);
                     }
                 }
-                $items = [['role' => 'user', 'content' => $input]];
+                if ($pendingTool !== null) {
+                    $call = $pendingTool['call'];
+                    $result = $this->actions->execute($session, $call, $budget);
+                    if ($result['status'] === 'pending') {
+                        $pendingTool['elapsed'] = $budget->elapsed();
+                        $this->setPendingTool($session, $pendingTool);
+
+                        return;
+                    }
+                    $items = [['type' => 'function_call_output', 'call_id' => $call['call_id'], 'output' => json_encode($result, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)]];
+                } else {
+                    $items = [['role' => 'user', 'content' => $input]];
+                }
                 while (true) {
                     $budget->timeout(150);
                     if (! $this->isCurrent($session)) {
@@ -204,6 +229,10 @@ class AiSessionService
                     $response = $this->openai->respond($key, $session->remote_conversation_id, $session->model, $prompt, $callItems, $this->actions->tools($data), $budget, $data['ai_outputs'] ?? null);
                     $budget->timeout(150);
                     $outcome = $this->openai->outcome($response);
+                    if ($pendingTool !== null) {
+                        $this->setPendingTool($session, null);
+                        $pendingTool = null;
+                    }
                     if (! $this->isCurrent($session)) {
                         return;
                     }
@@ -248,7 +277,7 @@ class AiSessionService
                             continue;
                         }
                         $maxMessages = $data['ai_max_messages'] ?? null;
-                        if ($messageId !== null && $maxMessages !== null && $session->message_count >= (int) $maxMessages) {
+                        if ($turnId !== null && $maxMessages !== null && $session->message_count >= (int) $maxMessages) {
                             $this->applyLimit($session, $data);
                         } else {
                             $this->transition($session, $arguments['saida'] === 'continuar' ? 'continue' : 'human', 'tool', $call['call_id']);
@@ -256,7 +285,17 @@ class AiSessionService
 
                         return;
                     }
+                    if ($call['name'] === 'enviar_midia' && array_keys($call['arguments']) === ['asset_id']
+                        && is_int($call['arguments']['asset_id']) && $call['arguments']['asset_id'] > 0) {
+                        $pendingTool = ['call' => $call, 'turn_id' => $turnId, 'tool_calls' => $budget->toolCalls(), 'elapsed' => $budget->elapsed(), 'expires_at' => now()->addSeconds(AiMediaResult::CONFIRMATION_SECONDS)->toISOString()];
+                        $this->setPendingTool($session, $pendingTool);
+                    }
                     $result = $this->actions->execute($session, $call, $budget);
+                    if ($result['status'] === 'pending') {
+                        $pendingTool['elapsed'] = $budget->elapsed();
+                        $this->setPendingTool($session, $pendingTool, false);
+                        throw new PendingAiTransport;
+                    }
                     if (! $this->isCurrent($session)) {
                         return;
                     }
@@ -301,6 +340,9 @@ class AiSessionService
                 $this->operationalFailure($session, $exception->reason, $exception->field);
             }
         } catch (AiTurnLimitException $exception) {
+            if (isset($session)) {
+                $this->setPendingTool($session, null);
+            }
             $this->failById($sessionId, $exception->getMessage());
         } finally {
             if (isset($session) && ($session->remote_conversation_id || $session->status !== 'active')) {
@@ -344,6 +386,11 @@ class AiSessionService
     {
         $session = AiSession::find($sessionId);
         if ($session) {
+            if (isset($session->execution?->context['ai_pending_tool'])) {
+                ProcessAiTurn::dispatch($sessionId)->delay(5);
+
+                return;
+            }
             if (isset($session->execution?->context['ai_pending_send'])) {
                 ReconcileAiSend::dispatch($sessionId)->delay(5);
 
@@ -399,6 +446,27 @@ class AiSessionService
         }
     }
 
+    private function setPendingTool(AiSession $session, ?array $pending, bool $dispatch = true): void
+    {
+        $execution = $session->execution;
+        app(FlowExecutionManager::class)->locked($execution->workspace_id, $execution->uazapi_connection_id, $execution->contact_id, function () use ($session, $execution, $pending, $dispatch): void {
+            if (! $this->isCurrent($session)) {
+                return;
+            }
+            $execution->refresh();
+            $context = $execution->context;
+            if ($pending === null) {
+                unset($context['ai_pending_tool']);
+            } else {
+                $context['ai_pending_tool'] = $pending;
+                if ($dispatch) {
+                    ProcessAiTurn::dispatch($session->id)->delay(5)->afterCommit();
+                }
+            }
+            $execution->update(['context' => $context]);
+        });
+    }
+
     private function isCurrent(AiSession $session): bool
     {
         return AiSessionState::current($session);
@@ -433,6 +501,10 @@ class AiSessionService
             throw new PendingAiTransport;
         }
         try {
+            if (config('chat.enabled')) {
+                app(ChatOperations::class)->transport($execution->connection, 'text', ['to' => $execution->thread->external_chat_id ?: $execution->contact->phone, 'text' => $text, 'track_id' => $trackId], $execution);
+                throw new PendingAiTransport;
+            }
             $message = $this->uazapi->sendText($execution->connection, $execution->thread->external_chat_id ?: $execution->contact->phone, $text, $trackId, $budget);
         } catch (UazapiDeferredException) {
             app(ChatOperations::class)->transport($execution->connection, 'text', ['to' => $execution->thread->external_chat_id ?: $execution->contact->phone, 'text' => $text, 'track_id' => $trackId], $execution);
@@ -581,7 +653,7 @@ class AiSessionService
             }
             if ($execution) {
                 $context = $execution->context;
-                unset($context['ai_pending_send']);
+                unset($context['ai_pending_send'], $context['ai_pending_tool']);
                 $execution->update(['context' => $context]);
             }
             app(FlowMessageGrouping::class)->cancel($current->flow_execution_id);

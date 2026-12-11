@@ -222,6 +222,10 @@ O grafo v2 recebe listas opcionais `ai_media`, `ai_tags` e `ai_fields`; cada ite
 
 `ai_session_actions` registra apenas metadados e deduplica por sessão/`call_id`. `ai_session_media_attempts` reserva tentativas por sessão/arquivo, inclusive se o resultado for incerto. Valores e argumentos textuais não são gravados nesses registros. Alterações confirmadas de CRM permanecem depois da saída; recursos removidos ou inválidos bloqueiam somente a ação.
 
+No envio assíncrono, a reserva da mídia ocorre antes de enfileirar o transporte. `context.ai_pending_tool` preserva a chamada, a identidade do turno, o orçamento consumido e o prazo de confirmação de **120 segundos**. O worker é liberado durante a espera; novas entradas permanecem sem consumo. O resultado do transporte, a reconciliação ou a evidência persistida por webhook permitem retomar a mesma conversa OpenAI com `function_call_output` e o `call_id` original. `pending` é somente um estado interno: o modelo recebe `sent`, `failed` ou, ao vencer o prazo sem confirmação, `uncertain`. Novas chamadas para uma mídia já reservada recebem `already_attempted`.
+
+Ao vencer o prazo, transportes ainda não iniciados são cancelados; envios iniciados nunca são repetidos. A consulta da pendência ocorre a cada cinco segundos, e `chat:recover` recupera retomadas perdidas. A saída da sessão invalida a continuação. A retomada preserva o limite de ferramentas e o tempo de processamento já consumido; a espera na fila não consome os 150 segundos do turno. O mesmo mecanismo atende envios diretos adiados por quota.
+
 Cada turno tem limite de **20 chamadas de ferramentas e 150 segundos**. Chamadas externas compartilham o prazo restante, incluindo leitura de mídia, transcrição, modelo e WhatsApp. Esgotamento abre atendimento humano com causa operacional, respeitando o job de 180 segundos. Inatividade, limite de mensagens, abertura pelo prompt e limpeza mantêm o contrato do [Bloco IA](bloco-ia.md).
 
 ### 9.1. Contexto temporário
