@@ -174,6 +174,7 @@ Route::middleware(['auth', 'verified', RequireConnectedChat::class])->group(func
         Route::post('assistant/plans/{plan}/approve', [FlowAssistantController::class, 'approve'])->name('assistant.approve');
         Route::post('assistant/runs/{run}/stop', [FlowAssistantController::class, 'stop'])->name('assistant.stop');
         Route::post('assistant/runs/{run}/resume', [FlowAssistantController::class, 'resume'])->name('assistant.resume');
+        Route::delete('editor-state', [FlowAssistantController::class, 'discardSession'])->name('editor-state.discard');
         Route::put('editor-state', [FlowAssistantController::class, 'updateSession'])->name('editor-state.update');
     });
     Route::get('workspaces/{workspace}/flows', [FlowController::class, 'index'])->name('workspaces.flows.index');

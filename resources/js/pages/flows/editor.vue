@@ -249,11 +249,11 @@ const editToken = crypto.randomUUID();
 const editLocked = ref(false);
 const editingBy = ref('');
 const editLockError = ref('');
-const canEdit = computed(() => !flowIsActive.value && editLocked.value);
+const canEdit = computed(() => editLocked.value);
 let lockTimer: ReturnType<typeof setTimeout> | undefined;
 let lockDisposed = false;
 async function renewEditLock() {
-    if (lockDisposed || flowIsActive.value) return;
+    if (lockDisposed) return;
     try {
         const response = await fetch(
             `/workspaces/${props.workspace.id}/flows/${props.flow.id}/edit-lock`,
@@ -292,7 +292,7 @@ async function renewEditLock() {
     } catch {
         editLocked.value = false;
     }
-    if (!lockDisposed && !flowIsActive.value)
+    if (!lockDisposed)
         lockTimer = setTimeout(renewEditLock, editLocked.value ? 20000 : 5000);
 }
 function releaseEditLock() {
@@ -880,11 +880,9 @@ const assistant = useFlowAssistant({
         draftErrors.value = errors;
         status.value = 'error';
     },
-    onSaved: (snapshot, incoming) => {
+    onSaved: (_snapshot, incoming) => {
         draftErrors.value = {};
         revision.value = incoming.flow.revision;
-        serverGraphSnapshot = stableGraph(snapshot.graph as Graph);
-        serverFlowName = snapshot.name;
         status.value =
             stableGraph(makeGraph(viewport.value)) === serverGraphSnapshot &&
             flowName.value === serverFlowName
@@ -897,15 +895,7 @@ const assistant = useFlowAssistant({
         graph: makeGraph(viewport.value) as FlowGraph,
     }),
     apply: (incoming: AssistantState) => {
-        const wasActive = flowIsActive.value;
         flowIsActive.value = incoming.flow.is_active ?? flowIsActive.value;
-        if (flowIsActive.value) {
-            assistantOpen.value = false;
-            editLocked.value = false;
-            clearTimeout(lockTimer);
-        } else if (wasActive && !editLocked.value) {
-            void renewEditLock();
-        }
         liveCatalog.value = incoming.catalog;
         if (incoming.catalog.contact_fields)
             reference.value.fields = incoming.catalog.contact_fields.custom.map(
@@ -914,7 +904,7 @@ const assistant = useFlowAssistant({
         const currentSelection = selectedId.value;
         flowName.value = incoming.flow.name;
         hydrate(incoming.flow.graph as Graph);
-        const savedSnapshot = serverGraphSnapshot;
+        const savedSnapshot = stableGraph(makeGraph(viewport.value));
         const savedName = incoming.flow.name;
         revision.value = incoming.flow.revision;
         if (incoming.session) {
@@ -1639,7 +1629,10 @@ function removeEdge(id: string | null) {
     markDirty();
 }
 async function goBack() {
-    if (canEdit.value && !(await assistant.flush())) return;
+    if (hasUnsavedChanges.value) {
+        if (!(await confirm('Descartar as alterações não salvas e sair?', 'Sair do editor'))) return;
+        if (!(await assistant.discard())) return;
+    }
     skipBeforeUnloadConfirmation = true;
     window.location.href =
         `/workspaces/${props.workspace.id}/flows` +
@@ -1707,7 +1700,7 @@ async function saveManually() {
         return;
     operation.value = 'save';
     try {
-        if (await assistant.flush()) {
+        if (await assistant.save()) {
             notify('Fluxo salvo com sucesso.', { variant: 'success' });
         } else {
             notifySaveError();
@@ -1738,7 +1731,7 @@ async function publish() {
         return;
     operation.value = 'activate';
     try {
-        if (!(await assistant.flush())) {
+        if (!(await assistant.save())) {
             notifySaveError();
             return;
         }
@@ -1765,9 +1758,6 @@ async function publish() {
             );
         publicationErrors.value = {};
         flowIsActive.value = true;
-        editLocked.value = false;
-        clearTimeout(lockTimer);
-        assistantOpen.value = false;
         notify('Fluxo ativado com sucesso.', { variant: 'success' });
     } catch (error) {
         publicationErrors.value =
@@ -1853,8 +1843,9 @@ const stopNavigationGuard = router.on('before', (event) => {
         return;
     event.preventDefault();
     const visit = event.detail.visit;
-    void assistant.flush().then((saved) => {
-        if (!saved) return;
+    void (async () => {
+        if (!(await confirm('Descartar as alterações não salvas e sair?', 'Sair do editor'))) return;
+        if (!(await assistant.discard())) return;
         approvedNavigation = true;
         router.visit(visit.url, {
             method: visit.method,
@@ -1867,7 +1858,7 @@ const stopNavigationGuard = router.on('before', (event) => {
                 approvedNavigation = false;
             },
         });
-    });
+    })();
 });
 onBeforeUnmount(stopNavigationGuard);
 onMounted(() => window.addEventListener('beforeunload', onBeforeUnload));
@@ -1909,12 +1900,11 @@ onBeforeUnmount(() =>
             </div>
             <div class="top-actions">
                 <AppButton
-                    v-if="!flowIsActive"
                     variant="secondary"
                     :loading="operation === 'save' || status === 'saving'"
                     :disabled="editorControlsDisabled || !assistant.loaded.value || blockNameInvalid || assistantConflict"
                     @click="saveManually"
-                >{{ operation === 'save' || status === 'saving' ? 'Salvando...' : 'Salvar alterações' }}</AppButton>
+                >{{ operation === 'save' || status === 'saving' ? 'Salvando...' : 'Salvar' }}</AppButton>
                 <FlowTransferActions
                     :endpoint="`/workspaces/${props.workspace.id}/flows/${props.flow.id}`"
                     :edit-token="editToken"
@@ -1939,7 +1929,7 @@ onBeforeUnmount(() =>
                     ><Bot :size="16" />Assistente IA</AppButton
                 >
                 <span
-                    v-if="!flowIsActive && !editLocked"
+                    v-if="!editLocked"
                     class="published-pill"
                     >{{
                         editLockError ||
@@ -2016,7 +2006,7 @@ onBeforeUnmount(() =>
                                 :loading="operation === 'save' || status === 'saving'"
                                 :disabled="editorControlsDisabled || blockNameInvalid || status === 'conflict'"
                                 @click="saveManually"
-                            >{{ operation === 'save' || status === 'saving' ? 'Salvando...' : 'Salvar alterações' }}</AppButton>
+                            >{{ operation === 'save' || status === 'saving' ? 'Salvando...' : 'Salvar' }}</AppButton>
                             <small role="status">{{
                                 status === 'saved' ? 'Todas as alterações salvas'
                                 : status === 'dirty' ? 'Alterações aguardando salvamento'

@@ -57,14 +57,20 @@ test('incomplete flows save but require validation and an exclusive lease to act
     $token = (string) str()->uuid();
     $this->actingAs($user)->postJson(route('workspaces.flows.edit-lock.acquire', [$workspace, $flow]), ['token' => $token])->assertOk();
     $this->withHeader('X-Flow-Edit-Token', $token)->postJson(route('workspaces.flows.activate', [$workspace, $flow]), ['revision' => 1])->assertUnprocessable();
-    $this->putJson(route('workspaces.flows.editor-state.update', [$workspace, $flow]), [
+    $response = $this->putJson(route('workspaces.flows.editor-state.update', [$workspace, $flow]), [
         'name' => 'Novo nome', 'graph' => simpleFlowGraph(), 'base_revision' => 1, 'generation' => null, 'draft_revision' => null,
-    ])->assertOk()->assertJsonPath('data.flow.revision', 2);
+    ])->assertOk()->assertJsonPath('data.flow.revision', 1);
+    expect($flow->fresh()->name)->toBe('Fluxo');
+    $session = $response->json('data.session');
+    $this->putJson(route('workspaces.flows.update', [$workspace, $flow]), [
+        'name' => 'Novo nome', 'graph' => simpleFlowGraph(), 'revision' => 1,
+        'generation' => $session['generation'], 'draft_revision' => $session['revision'],
+    ])->assertOk();
     expect($flow->fresh()->name)->toBe('Novo nome');
     $this->postJson(route('workspaces.flows.activate', [$workspace, $flow]), ['revision' => 2])->assertOk()->assertJsonPath('data.is_active', true);
     $this->putJson(route('workspaces.flows.update', [$workspace, $flow]), [
-        'name' => 'Não pode', 'graph' => simpleFlowGraph(), 'revision' => 2,
-    ])->assertConflict();
+        'name' => 'Pode editar ativo', 'graph' => simpleFlowGraph(), 'revision' => 2,
+    ])->assertOk();
 });
 
 test('deactivation interrupts executions and cancels their waits', function (string $status) {
@@ -117,7 +123,7 @@ test('moving a flow requires the same exclusive edit lease and current revision'
     $this->patchJson($url, ['folder_id' => $folder->id, 'revision' => 1])->assertOk();
     expect($flow->fresh()->folder_id)->toBe($folder->id);
     $flow->update(['is_active' => true]);
-    $this->patchJson($url, ['folder_id' => null, 'revision' => 1])->assertConflict();
+    $this->patchJson($url, ['folder_id' => null, 'revision' => 1])->assertOk();
 });
 
 test('transition preserves active behavior and inactive saved work while discarding pending previews', function () {

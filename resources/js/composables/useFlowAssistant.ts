@@ -554,7 +554,6 @@ export function useFlowAssistant(options: {
         const snapshot = clone(options.snapshot());
         const signature = JSON.stringify(snapshot);
         const expected = revisions();
-        options.onSaving();
         flushing = (async () => {
             try {
                 const incoming: AssistantState = await request(
@@ -563,8 +562,13 @@ export function useFlowAssistant(options: {
                     { ...expected, ...snapshot },
                 );
 
-                if (!incoming.flow?.graph || !Number.isInteger(incoming.flow.revision)) {
-                    throw new FlowRequestError('O servidor retornou uma resposta inválida. Suas alterações locais foram preservadas.');
+                if (
+                    !incoming.flow?.graph ||
+                    !Number.isInteger(incoming.flow.revision)
+                ) {
+                    throw new FlowRequestError(
+                        'O servidor retornou uma resposta inválida. Suas alterações locais foram preservadas.',
+                    );
                 }
 
                 // Keystrokes during the request stay local and are flushed in the next revision.
@@ -617,6 +621,59 @@ export function useFlowAssistant(options: {
         const ok = await flushing;
 
         return ok && localPending() ? flush() : ok;
+    }
+    async function save(): Promise<boolean> {
+        if (!(await flush())) {
+            return false;
+        }
+
+        busy.value = true;
+        options.onSaving();
+
+        try {
+            await request('', 'PUT', {
+                ...options.snapshot(),
+                ...revisions(),
+                revision: state.value?.flow.revision ?? options.initialRevision,
+            });
+            await apply(await request('/assistant'));
+            error.value = '';
+
+            return true;
+        } catch (caught) {
+            options.onError(
+                caught instanceof FlowRequestError ? caught.errors : {},
+            );
+            error.value =
+                caught instanceof Error
+                    ? caught.message
+                    : 'Não foi possível salvar o fluxo.';
+
+            return false;
+        } finally {
+            busy.value = false;
+        }
+    }
+    async function discard(): Promise<boolean> {
+        clearTimeout(debounce);
+
+        if (flushing) {
+            await flushing;
+        }
+
+        try {
+            await apply(await request('/editor-state', 'DELETE', revisions()));
+            error.value = '';
+
+            return true;
+        } catch (caught) {
+            error.value =
+                caught instanceof Error
+                    ? caught.message
+                    : 'Não foi possível descartar as alterações.';
+
+            return false;
+        }
     }
     async function action(path: string, body: Record<string, unknown> = {}) {
         if (busy.value || replacing.value) {
@@ -816,6 +873,8 @@ export function useFlowAssistant(options: {
         revisions,
         changed,
         flush,
+        save,
+        discard,
         refresh,
         action,
         loadModels,

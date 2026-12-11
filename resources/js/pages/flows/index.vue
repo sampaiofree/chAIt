@@ -624,7 +624,6 @@ async function deleteFlow(flow: FlowSummary) {
                                 <button
                                     type="button"
                                     role="menuitem"
-                                    :disabled="flow.is_active"
                                     :aria-expanded="
                                         activeDestination === 'flow:' + flow.id
                                     "

@@ -44,9 +44,9 @@ class FlowTransportGuide
 
 Anexe este guia à IA de sua preferência e descreva objetivo, mensagens, dados a coletar e o que fazer em cada caminho. Peça apenas um JSON compatível com este guia. Copie o resultado ou salve-o como `.json` e use **Importar JSON** no editor do fluxo que deseja substituir.
 
-O fluxo precisa estar inativo para editar ou importar. Em **Ações do fluxo → Importar JSON**, use **Validar JSON** e depois **Confirmar importação**. A confirmação substitui os blocos, configurações e conexões do fluxo aberto e salva automaticamente, sem desfazer. O nome do fluxo permanece e o plano anterior do assistente é invalidado. Aguarde ou interrompa uma construção da IA antes de importar.
+O fluxo precisa estar inativo para importar. A edição de blocos também está disponível enquanto ativo. Em **Ações do fluxo → Importar JSON**, use **Validar JSON** e depois **Confirmar importação**. A confirmação substitui os blocos, configurações e conexões do fluxo aberto e salva automaticamente, sem desfazer. O nome do fluxo permanece e o plano anterior do assistente é invalidado. Aguarde ou interrompa uma construção da IA antes de importar.
 
-Revise mensagens, caminhos e pendências antes de usar **Ativar**. Somente o usuário ativa o fluxo; importar ou salvar não inicia automações. Enquanto ativo, o editor fica somente para consulta. Para voltar a editar, use **Inativar**: isso encerra as execuções em andamento, que não serão retomadas ao reativar. **Exportar JSON** baixa o conteúdo salvo do fluxo; revise mensagens e instruções internas antes de compartilhar o arquivo.
+Revise mensagens, caminhos e pendências antes de usar **Ativar**. Somente o usuário ativa o fluxo; importar ou salvar não inicia automações. Enquanto ativo, o editor permite alterações. Clique em **Salvar** para aplicá-las às novas entradas; contatos em andamento continuam no conteúdo anterior. **Inativar** encerra as execuções em andamento, que não serão retomadas ao reativar. **Exportar JSON** baixa o conteúdo salvo do fluxo; revise mensagens e instruções internas antes de compartilhar o arquivo.
 
 ## Regras para gerar o arquivo
 

@@ -148,8 +148,8 @@ onBeforeUnmount(() => {
             /></AppIconButton>
         </header>
         <p class="assistant-help">
-            As alterações no fluxo são salvas automaticamente. Revise e ative o
-            fluxo quando estiver pronto.
+            Revise as alterações e clique em Salvar para aplicá-las. Se o fluxo
+            estiver inativo, ative-o quando estiver pronto.
         </p>
         <div
             ref="history"

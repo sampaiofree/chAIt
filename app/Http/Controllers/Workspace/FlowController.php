@@ -22,6 +22,7 @@ use App\Services\Flows\FlowGraphValidator;
 use App\Services\Flows\FlowImageOptimizer;
 use App\Services\Flows\FlowMedia;
 use App\Services\Flows\FlowRuntime;
+use App\Services\Flows\FlowVersioning;
 use App\Services\Sequences\SequenceDefinitionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -309,7 +310,7 @@ class FlowController extends Controller
         if (app(DraftSessionService::class)->current($flow)) {
             app(AssistantAccess::class)->check($request->user(), $flow);
         }
-        app(DraftSessionService::class)->update($flow, $data + ['actor_user_id' => $request->user()->id]);
+        app(DraftSessionService::class)->save($flow, $data + ['actor_user_id' => $request->user()->id]);
         $updated = $flow->fresh();
 
         return response()->json(['data' => $updated, 'meta' => ['media_cleanup_pending' => DB::table('flow_asset_deletions')->where('flow_id', $flow->id)->exists()]]);
@@ -345,16 +346,12 @@ class FlowController extends Controller
             $locked = Flow::query()->whereKey($flow->id)->lockForUpdate()->firstOrFail();
             app(FlowEditLock::class)->assertHeld($locked, $request->header('X-Flow-Edit-Token'), $request->user()->id);
             abort_if(app(DraftSessionService::class)->activeRun($locked), 409, 'Aguarde ou interrompa a IA antes de ativar.');
+            abort_if(app(DraftSessionService::class)->current($locked), 409, 'Salve as alterações antes de ativar.');
             abort_unless($locked->revision === (int) $data['revision'], 409, 'Este fluxo foi alterado em outra aba. Recarregue antes de ativar.');
             $validator->validateResourceReferences($graph, $workspace);
-            $versionNumber = ((int) $locked->versions()->max('version')) + 1;
-            $version = $locked->versions()->create([
-                'workspace_id' => $locked->workspace_id, 'version' => $versionNumber, 'graph' => $graph,
-                'published_by_user_id' => $request->user()->id, 'published_at' => now(),
-            ]);
+            $version = app(FlowVersioning::class)->apply($locked, $graph, $request->user()->id);
             $locked->forceFill(['published_version_id' => $version->id, 'is_active' => true])->save();
             DB::table('flow_draft_sessions')->where('flow_id', $locked->id)->delete();
-            DB::table('flow_edit_locks')->where('flow_id', $locked->id)->delete();
 
             return $version;
         });
@@ -450,7 +447,7 @@ class FlowController extends Controller
     public function storeField(Request $request, Workspace $workspace): JsonResponse
     {
         $this->ensureCanManage($request, $workspace);
-        abort_unless($request->user()->hasLeadPermission($workspace, 'can_create_contact_fields'),403);
+        abort_unless($request->user()->hasLeadPermission($workspace, 'can_create_contact_fields'), 403);
         $data = $request->validate(['name' => ['required', 'string', 'max:100']]);
         $field = $workspace->contactCustomFields()->firstOrCreate(['name' => trim($data['name'])], ['type' => 'text']);
 
@@ -460,7 +457,7 @@ class FlowController extends Controller
     public function storeTag(Request $request, Workspace $workspace): JsonResponse
     {
         $this->ensureCanManage($request, $workspace);
-        abort_unless($request->user()->hasLeadPermission($workspace, 'can_create_tags'),403);
+        abort_unless($request->user()->hasLeadPermission($workspace, 'can_create_tags'), 403);
         $data = $request->validate(['name' => ['required', 'string', 'max:100']]);
         $tag = $workspace->tags()->firstOrCreate(['name' => trim($data['name'])], ['color' => '#16a34a', 'created_by_user_id' => $request->user()->id]);
 

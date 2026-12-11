@@ -14,7 +14,6 @@ class FlowEditLock
     {
         return DB::transaction(function () use ($flow, $user, $token): array {
             $flow = Flow::whereKey($flow->id)->lockForUpdate()->firstOrFail();
-            abort_if($flow->is_active, 409, 'Inative o fluxo antes de editar.');
             $current = DB::table('flow_edit_locks')->where('flow_id', $flow->id)->first();
             if ($current && now()->lt($current->expires_at) && ($current->token !== $token || (int) $current->user_id !== $user->id)) {
                 $name = User::whereKey($current->user_id)->value('name');
@@ -45,13 +44,12 @@ class FlowEditLock
     // Caller holds the flow row lock when a write is performed.
     public function assertHeld(Flow $flow, ?string $token, ?int $userId = null): void
     {
-        abort_if($flow->is_active, 409, 'Inative o fluxo antes de editar.');
         abort_unless($this->held($flow, $token, $userId), 409, 'O bloqueio de edição expirou ou pertence a outra pessoa.');
     }
 
     public function held(Flow $flow, ?string $token, ?int $userId = null): bool
     {
-        return ! $flow->is_active && $token !== null && Str::isUuid($token) && DB::table('flow_edit_locks')->where('flow_id', $flow->id)->where('token', $token)
+        return $token !== null && Str::isUuid($token) && DB::table('flow_edit_locks')->where('flow_id', $flow->id)->where('token', $token)
             ->where('expires_at', '>', now())->when($userId, fn ($q) => $q->where('user_id', $userId))->exists();
     }
 

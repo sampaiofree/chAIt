@@ -12,6 +12,7 @@ use App\Services\Flows\ContactTemplate;
 use App\Services\Flows\FlowAiOutputs;
 use App\Services\Flows\FlowEditLock;
 use App\Services\Flows\FlowGraphValidator;
+use App\Services\Flows\FlowVersioning;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -69,7 +70,6 @@ class DraftSessionService
         return $this->locked($flow, function (Flow $flow) use ($data, $graph) {
             $session = $this->check($flow, $data) ?? $this->ensure($flow);
             app(ContactTemplate::class)->references($graph, $flow->workspace, $session->graph);
-            $flow->update(['name' => $data['name'], 'graph' => $graph, 'revision' => $flow->revision + 1]);
             $session->update(['name' => $data['name'], 'graph' => $graph, 'base_revision' => $flow->revision, 'revision' => $session->revision + 1]);
 
             return $session->fresh();
@@ -88,7 +88,12 @@ class DraftSessionService
                 $graph = app(FlowGraphValidator::class)->normalize($session->graph);
             }
             app(ContactTemplate::class)->references($graph, $flow->workspace, $session?->graph ?? $flow->graph);
-            $flow->update(['name' => $session?->name ?? $data['name'], 'graph' => $graph, 'revision' => $flow->revision + 1]);
+            $version = $flow->is_active
+                ? app(FlowVersioning::class)->apply($flow, $graph, $data['actor_user_id'] ?? null)
+                : null;
+            $flow->update(['name' => $session?->name ?? $data['name'], 'graph' => $graph,
+                'revision' => $flow->revision + 1,
+                'published_version_id' => $version?->id ?? $flow->published_version_id]);
             $this->close($flow, $session, 'saved', $data['actor_user_id'] ?? null);
 
             return $flow->fresh();
@@ -108,6 +113,7 @@ class DraftSessionService
     /** Called with workspace/flow locks held by the import transaction. */
     public function replaceForImport(Flow $flow, array $expected, array $graph, int $actorId): Flow
     {
+        abort_if($flow->is_active, 409, 'Inative o fluxo antes de importar.');
         $session = $this->check($flow, $expected);
         $flow->update(['graph' => $graph, 'revision' => $flow->revision + 1]);
         $conversation = FlowAiConversation::where('workspace_id', $flow->workspace_id)->where('flow_id', $flow->id)->first();

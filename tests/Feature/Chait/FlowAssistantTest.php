@@ -160,7 +160,7 @@ test('the operational guide and complete catalog reach every model turn and tria
     expect($run->fresh()->status)->toBe('completed')->and($turn)->toBe(count($responses))
         ->and($graph['nodes'])->toHaveCount(9)->and($graph['edges'])->toHaveCount(8)
         ->and(FlowAiOperation::where('name', 'validate_flow')->sole()->result['pending'])->toBe([])
-        ->and($f['flow']->fresh()->graph['nodes'])->toHaveCount(9)
+        ->and($f['flow']->fresh()->graph['nodes'])->toHaveCount(1)
         ->and($f['flow']->fresh()->published_version_id)->toBeNull();
 
     $contact = Contact::factory()->create(['workspace_id' => $f['workspace']->id]);
@@ -221,7 +221,7 @@ test('cyclic connection batches roll back and resume connects existing triage no
     $final = FlowDraftSession::sole()->graph;
     expect($resumed->fresh()->status)->toBe('completed')->and($final['nodes'])->toBe($graph['nodes'])
         ->and($final['edges'])->toHaveCount(8)->and(FlowDraftSession::sole()->revision)->toBe(3)
-        ->and($f['flow']->fresh()->graph['nodes'])->toHaveCount(9);
+        ->and($f['flow']->fresh()->graph['nodes'])->toHaveCount(1);
 });
 
 test('database failures pause safely without exposing SQL or bindings', function () {
@@ -276,8 +276,8 @@ test('approval builds only in the temporary session and saving replaces the draf
     Http::fake(['api.openai.com/v1/responses' => Http::sequence()->push(builderResponse([builderCall('apply_flow_patch', builderPatch())]))->push(builderResponse([builderText()]))]);
     app(FlowAssistantService::class)->process($run->id);
     $session = FlowDraftSession::sole();
-    expect($session->graph['nodes'])->toHaveCount(2)->and($f['flow']->fresh()->graph['nodes'])->toHaveCount(2)->and($run->fresh()->status)->toBe('completed');
-    expect($f['flow']->fresh()->graph)->toBe($session->graph);
+    expect($session->graph['nodes'])->toHaveCount(2)->and($f['flow']->fresh()->graph['nodes'])->toHaveCount(1)->and($run->fresh()->status)->toBe('completed');
+    expect($f['flow']->fresh()->graph)->not->toBe($session->graph);
 });
 
 test('writing without an approved plan is rejected by the backend even if the model asks', function () {
@@ -296,7 +296,7 @@ test('atomic invalid batches roll back but retain previously confirmed batches',
     $bad['operations'][1]['source_handle'] = 'unknown';
     Http::fake(['api.openai.com/v1/responses' => Http::sequence()->push(builderResponse([builderCall('apply_flow_patch', builderPatch(), 'good')]))->push(builderResponse([builderCall('apply_flow_patch', $bad, 'bad')]))]);
     app(FlowAssistantService::class)->process($run->id);
-    expect($run->fresh()->status)->toBe('paused')->and(FlowDraftSession::sole()->graph['nodes'])->toHaveCount(2)->and(FlowAiOperation::count())->toBe(1)->and($f['flow']->fresh()->graph['nodes'])->toHaveCount(2);
+    expect($run->fresh()->status)->toBe('paused')->and(FlowDraftSession::sole()->graph['nodes'])->toHaveCount(2)->and(FlowAiOperation::count())->toBe(1)->and($f['flow']->fresh()->graph['nodes'])->toHaveCount(1);
 });
 
 test('repeated tool calls cannot duplicate nodes or change their payload', function () {
@@ -340,7 +340,7 @@ test('missing item and action IDs roll back the entire batch and preserve confir
         ->and($session->fresh()->revision)->toBe($built['revision'])
         ->and(FlowAiOperation::count())->toBe(1)
         ->and(FlowAiMessage::where('kind', 'operation')->count())->toBe(1)
-        ->and($f['flow']->fresh()->graph['nodes'])->toHaveCount(2);
+        ->and($f['flow']->fresh()->graph['nodes'])->toHaveCount(1);
 })->with([
     'missing item ID' => ['items', false],
     'null item ID' => ['items', true],
@@ -354,9 +354,9 @@ test('automatic editor saves reject stale revisions', function () {
     $graph['nodes'][0]['position']['x'] = 80;
     $data = builderRevision($f) + ['name' => 'Cursos atualizados', 'graph' => $graph];
     $this->actingAs($f['user'])->putJson(builderUrl($f, '/editor-state'), $data)->assertOk();
-    $this->getJson(builderUrl($f, '/assistant'))->assertOk()->assertJsonPath('data.flow.name', 'Cursos atualizados');
+    $this->getJson(builderUrl($f, '/assistant'))->assertOk()->assertJsonPath('data.session.name', 'Cursos atualizados');
     $this->putJson(builderUrl($f, '/editor-state'), $data)->assertConflict();
-    $this->postJson(builderUrl($f, '/activate'), ['revision' => 1])->assertConflict();
+    $this->postJson(builderUrl($f, '/activate'), ['revision' => 1])->assertUnprocessable();
     $this->deleteJson(builderUrl($f, '/draft-session'), builderRevision($f))->assertNotFound();
 });
 
@@ -524,7 +524,7 @@ test('saving commits the authoritative temporary revision and rejects a stale sa
     $graph = $f['flow']->graph;
     $graph['nodes'][0]['position']['x'] = 400;
     $session = app(DraftSessionService::class)->update($f['flow'], builderRevision($f) + ['name' => 'Prévia', 'graph' => $graph]);
-    $this->actingAs($f['user'])->putJson(builderUrl($f, ''), ['name' => 'Snapshot antigo', 'graph' => $f['flow']->graph, 'revision' => 1, 'generation' => $session->generation, 'draft_revision' => $session->revision])->assertConflict();
+    $this->actingAs($f['user'])->putJson(builderUrl($f, ''), ['name' => 'Snapshot antigo', 'graph' => $f['flow']->graph, 'revision' => 1, 'generation' => $session->generation, 'draft_revision' => $session->revision])->assertOk();
     expect($f['flow']->fresh()->name)->toBe('Prévia')->and($f['flow']->fresh()->graph['nodes'][0]['position']['x'])->toBe(400);
     $this->putJson(builderUrl($f, ''), ['name' => 'Outro', 'graph' => $graph, 'revision' => 1])->assertConflict();
 });
@@ -587,7 +587,7 @@ test('editor assistant builds and edits mixed conditions and connects both branc
     $session = FlowDraftSession::sole();
     $condition = collect($session->graph['nodes'])->firstWhere('type', 'condition');
     expect($condition['data']['checks'])->toBe($checks)->and($session->graph['edges'])->toHaveCount(3)
-        ->and($f['flow']->fresh()->graph['nodes'])->toHaveCount(4)
+        ->and($f['flow']->fresh()->graph['nodes'])->toHaveCount(1)
         ->and(FlowAiOperation::where('name', 'validate_flow')->sole()->result['pending'])->toBe([]);
     Http::assertSent(fn ($request) => str_contains($request->body(), 'checks') && str_contains($request->body(), 'not_has'));
     $run->update(['status' => 'running']);
@@ -632,7 +632,7 @@ test('approved assistant creates a menu and connects its dynamic options idempot
     $result = $tools->execute($f['flow'], $run, 'menu-create', 'apply_flow_patch', $args);
     expect($tools->execute($f['flow'], $run, 'menu-create', 'apply_flow_patch', $args))->toBe($result);
     $session = FlowDraftSession::sole();
-    expect($session->graph['nodes'])->toHaveCount(3)->and($session->graph['edges'])->toHaveCount(2)->and($f['flow']->fresh()->graph['nodes'])->toHaveCount(3);
+    expect($session->graph['nodes'])->toHaveCount(3)->and($session->graph['edges'])->toHaveCount(2)->and($f['flow']->fresh()->graph['nodes'])->toHaveCount(1);
     $menuId = $result['refs']['menu'];
     $options = array_reverse($data['options']);
     $options[1]['label'] = 'Comercial';
@@ -709,7 +709,7 @@ test('approved assistant can read create edit reorder change kinds and remove a 
         ['op' => 'update_node', 'node_ref' => $nodeId, 'data' => ['items' => [$items[0]]]],
     ]]);
     expect(collect(FlowDraftSession::sole()->graph['nodes'])->firstWhere('id', $nodeId)['data']['items'])->toBe([['id' => 'message', 'kind' => 'text', 'text' => 'Olá!']]);
-    expect($f['flow']->fresh()->graph['nodes'])->toHaveCount(2);
+    expect($f['flow']->fresh()->graph['nodes'])->toHaveCount(1);
 });
 
 test('content button strict tool schema exposes every configurable field without an editable reply identity', function () {
@@ -720,4 +720,28 @@ test('content button strict tool schema exposes every configurable field without
     expect(array_keys($button['properties']))->toBe(['kind', 'label', 'url', 'copy_text']);
     expect($button['required'])->toBe(['kind', 'label', 'url', 'copy_text']);
     expect($button['additionalProperties'])->toBeFalse();
+});
+
+test('the assistant edits active flows without applying patches until the user saves', function () {
+    $f = builderFixture();
+    $version = $f['flow']->versions()->create(['workspace_id' => $f['workspace']->id, 'version' => 1,
+        'graph' => $f['flow']->graph, 'published_at' => now()]);
+    $f['flow']->update(['is_active' => true, 'published_version_id' => $version->id]);
+    $run = builderBuild($f);
+    Http::fake(['api.openai.com/v1/responses' => Http::sequence()
+        ->push(builderResponse([builderCall('apply_flow_patch', builderPatch())]))
+        ->push(builderResponse([builderText()]))]);
+    app(FlowAssistantService::class)->process($run->id);
+    expect($run->fresh()->status)->toBe('completed')
+        ->and($f['flow']->fresh()->is_active)->toBeTrue()
+        ->and($f['flow']->fresh()->graph['nodes'])->toHaveCount(1)
+        ->and($f['flow']->fresh()->published_version_id)->toBe($version->id);
+    $session = FlowDraftSession::sole();
+    $this->actingAs($f['user'])->putJson(builderUrl($f, ''), [
+        'name' => $session->name, 'graph' => $session->graph, 'revision' => 1,
+        'generation' => $session->generation, 'draft_revision' => $session->revision,
+    ])->assertOk();
+    expect($f['flow']->fresh()->graph['nodes'])->toHaveCount(2)
+        ->and($f['flow']->versions()->count())->toBe(2)
+        ->and($version->fresh()->graph['nodes'])->toHaveCount(1);
 });

@@ -29,12 +29,13 @@ async function createFlow(page: Page) {
     return endpoint;
 }
 
-test('autosave persists and only one browser tab can edit', async ({
+test('edits require Save and only one browser tab can edit', async ({
     page,
     context,
 }) => {
     const endpoint = await createFlow(page);
     await page.getByLabel('Nome do fluxo').fill('Fluxo salvo automaticamente');
+    await page.getByRole('button', { name: 'Salvar', exact: true }).click();
     await expect
         .poll(
             async () =>
@@ -43,7 +44,7 @@ test('autosave persists and only one browser tab can edit', async ({
         )
         .toBe('Fluxo salvo automaticamente');
     await expect(page.getByText('Todas as alterações salvas')).toBeVisible();
-    await expect(page.getByText('Fluxo salvo com sucesso.', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Fluxo salvo com sucesso.', { exact: true })).toBeVisible();
     const other = await context.newPage();
     await other.goto(endpoint);
     await expect(other.getByLabel('Nome do fluxo')).toBeDisabled();
@@ -53,6 +54,7 @@ test('autosave persists and only one browser tab can edit', async ({
         timeout: 12000,
     });
     await other.getByLabel('Nome do fluxo').fill('Outra pessoa assumiu');
+    await other.getByRole('button', { name: 'Salvar', exact: true }).click();
     await expect
         .poll(
             async () =>
@@ -72,7 +74,7 @@ test('an incomplete flow cannot be activated', async ({ page }) => {
     await expect(page.getByText('Inativo', { exact: true })).toBeVisible();
 });
 
-test('an imported flow activates and becomes editable again only after inactivation', async ({
+test('an active flow remains editable and saving applies changes without inactivation', async ({
     page,
     context,
 }) => {
@@ -115,16 +117,26 @@ test('an imported flow activates and becomes editable again only after inactivat
     await expect(other.getByText('Ativo', { exact: true })).toBeVisible({
         timeout: 10000,
     });
-    await expect(page.getByLabel('Nome do fluxo')).toBeDisabled();
+    await expect(page.getByLabel('Nome do fluxo')).toBeEnabled();
     await expect(
         page.getByRole('button', { name: 'Auto-organizar', exact: true }),
-    ).toBeDisabled();
+    ).toBeEnabled();
     await expect(
         other.getByRole('button', { name: 'Auto-organizar', exact: true }),
     ).toBeDisabled();
     await expect(
         page.getByRole('button', { name: 'Assistente IA' }),
-    ).toBeDisabled();
+    ).toBeEnabled();
+    const versionBefore = (await (await page.request.get(endpoint + '/assistant')).json()).data.flow.published_version_id;
+    await page.getByLabel('Nome do fluxo').fill('Ativo editado');
+    await expect(page.getByText('Alterações aguardando salvamento')).toBeVisible();
+    expect((await (await page.request.get(endpoint + '/assistant')).json()).data.flow.name).not.toBe('Ativo editado');
+    await page.getByRole('button', { name: 'Salvar', exact: true }).click();
+    await expect(page.getByText('Todas as alterações salvas')).toBeVisible();
+    const savedFlow = (await (await page.request.get(endpoint + '/assistant')).json()).data.flow;
+    expect(savedFlow.name).toBe('Ativo editado');
+    expect(savedFlow.is_active).toBe(true);
+    expect(savedFlow.published_version_id).toBe(versionBefore);
     await page.getByRole('button', { name: 'Inativar', exact: true }).click();
     await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
     await expect(page.getByLabel('Nome do fluxo')).toBeEnabled();
@@ -204,6 +216,7 @@ for (const width of [1440, 390]) {
         await organize.focus();
         await page.keyboard.press('Enter');
         await expect(organize).toBeEnabled();
+        await page.getByRole('button', { name: 'Salvar', exact: true }).click();
         await expect
             .poll(async () => {
                 const graph = await readGraph();
@@ -281,6 +294,7 @@ for (const width of [1440, 390]) {
         expect(await readGraph()).toEqual(after);
         await organize.click();
         await expect(organize).toBeEnabled();
+        await page.getByRole('button', { name: 'Salvar', exact: true }).click();
         await expect(
             page.getByText('Todas as alterações salvas'),
         ).toBeVisible();
@@ -310,6 +324,7 @@ test('changes made while a save is in flight are saved afterwards', async ({
     await firstSave;
     await expect(page.getByLabel('Nome do fluxo')).toBeEnabled();
     await page.getByLabel('Nome do fluxo').fill('Alteração mais recente');
+    await page.getByRole('button', { name: 'Salvar', exact: true }).click();
     await expect
         .poll(
             async () =>
@@ -332,7 +347,7 @@ test('editor guides configuration and keeps the canvas selection when returning 
     const content = canvas.locator('.node-content');
     await expect(content).toHaveClass(/flow-node--selected/);
     const panel = page.locator('.settings-panel');
-    await panel
+    await page
         .getByRole('button', { name: 'Adicione uma mensagem ou arquivo.' })
         .click();
     await expect(
@@ -348,7 +363,7 @@ test('editor guides configuration and keeps the canvas selection when returning 
         .click();
 
     const field = panel.getByLabel('Salvar resposta no campo');
-    await panel
+    await page
         .getByRole('button', {
             name: 'Escolha o campo de destino e o prazo de resposta.',
         })
@@ -385,6 +400,7 @@ test('editor guides configuration and keeps the canvas selection when returning 
         canvas.getByRole('button', { name: 'Consultar ocorrências' }),
     ).toBeVisible();
     await canvas.getByText('Ocorrências e execuções', { exact: true }).click();
+    await page.getByRole('button', { name: 'Salvar', exact: true }).click();
     await expect(page.getByText('Todas as alterações salvas')).toBeVisible();
     await page.getByRole('button', { name: 'Ativar', exact: true }).click();
     await expect(page.getByText('Ativo', { exact: true })).toBeVisible();
@@ -410,7 +426,7 @@ test('manual save shows loading immediately and confirms only after the server r
     });
     await page.getByLabel('Nome do fluxo').fill('Salvamento manual confirmado');
     await page
-        .getByRole('button', { name: 'Salvar alterações', exact: true })
+        .getByRole('button', { name: 'Salvar', exact: true })
         .click();
     await expect(
         page.getByRole('button', { name: 'Salvando...', exact: true }),
@@ -426,7 +442,7 @@ test('manual save shows loading immediately and confirms only after the server r
         page.getByText('Fluxo salvo com sucesso.', { exact: true }),
     ).toBeVisible();
     await expect(
-        page.getByRole('button', { name: 'Salvar alterações', exact: true }),
+        page.getByRole('button', { name: 'Salvar', exact: true }),
     ).toBeEnabled();
 });
 
@@ -447,14 +463,14 @@ test('validation errors keep local changes and do not retry on the next poll', a
     });
     await page.getByLabel('Nome do fluxo').fill('Nome local preservado');
     await page
-        .getByRole('button', { name: 'Salvar alterações', exact: true })
+        .getByRole('button', { name: 'Salvar', exact: true })
         .click();
     await expect(
         page.getByText('Informe um nome válido.', { exact: true }),
     ).toBeVisible();
     await expect(page.getByLabel('Nome do fluxo')).toBeFocused();
     await expect(
-        page.getByRole('button', { name: 'Salvar alterações', exact: true }),
+        page.getByRole('button', { name: 'Salvar', exact: true }),
     ).toBeEnabled();
     await page.waitForTimeout(6500);
     expect(requests).toBe(1);
@@ -491,7 +507,7 @@ test('activation and deactivation release loading after invalid responses and co
         page.getByRole('button', { name: 'Ativando...', exact: true }),
     ).toBeDisabled();
     await expect(
-        page.getByRole('button', { name: 'Salvar alterações', exact: true }),
+        page.getByRole('button', { name: 'Salvar', exact: true }),
     ).toBeDisabled();
     await expect(
         page.getByText('Fluxo ativado com sucesso.', { exact: true }),
@@ -533,4 +549,20 @@ test('activation and deactivation release loading after invalid responses and co
     await expect(
         page.getByText('Fluxo inativado com sucesso.', { exact: true }),
     ).toHaveCount(0);
+});
+
+test('leaving the editor asks before discarding unsaved edits', async ({ page }) => {
+    const endpoint = await createFlow(page);
+    await page.getByLabel('Nome do fluxo').fill('Alteração descartada');
+    await page.getByRole('button', { name: 'Voltar para Fluxos', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByText('Descartar as alterações não salvas e sair?')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancelar', exact: true }).click();
+    await expect(page.getByLabel('Nome do fluxo')).toHaveValue('Alteração descartada');
+    await page.getByRole('button', { name: 'Voltar para Fluxos', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Confirmar', exact: true }).click();
+    await expect(page).toHaveURL(/\/flows$/);
+    const state = (await (await page.request.get(endpoint + '/assistant')).json()).data;
+    expect(state.flow.name).toBe('Novo fluxo');
+    expect(state.session).toBeNull();
 });

@@ -20,7 +20,6 @@ class FlowAssistantController extends Controller
     {
         $flow = $workspace->flows()->findOrFail($id);
         $this->access->check($request->user(), $flow, $useAi);
-        abort_if($useAi && $flow->is_active, 409, 'Inative o fluxo antes de usar a IA.');
         if ($useAi) {
             app(FlowEditLock::class)->assertHeld($flow, $request->header('X-Flow-Edit-Token'), $request->user()->id);
         }
@@ -59,6 +58,14 @@ class FlowAssistantController extends Controller
         $model = $this->flow($request, $workspace, $flow);
         $data = $this->revisions($request) + $request->validate(['name' => 'required|string|max:120', 'graph' => 'required|array']);
         $this->drafts->update($model, $data);
+
+        return response()->json(['data' => $this->assistant->state($model, $request->user())]);
+    }
+
+    public function discardSession(Request $request, Workspace $workspace, int $flow): JsonResponse
+    {
+        $model = $this->flow($request, $workspace, $flow);
+        $this->drafts->discard($model, $this->revisions($request) + ['actor_user_id' => $request->user()->id]);
 
         return response()->json(['data' => $this->assistant->state($model, $request->user())]);
     }

@@ -274,7 +274,6 @@ class AssistantTools
         }
         $graph = app(FlowGraphValidator::class)->validate($graph);
         app(ContactTemplate::class)->references($graph, $flow->workspace, $session->graph);
-        $flow->update(['graph' => $graph, 'revision' => $flow->revision + 1]);
         $session->update(['graph' => $graph, 'base_revision' => $flow->revision, 'revision' => $session->revision + 1]);
         FlowAiMessage::create(['conversation_id' => $conversation->id, 'user_id' => $run->user_id, 'role' => 'system', 'kind' => 'operation', 'content' => count($args['operations']).' alterações aplicadas no fluxo.', 'status' => 'temporary', 'generation' => $run->generation]);
 
