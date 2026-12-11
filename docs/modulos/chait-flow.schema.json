@@ -1297,7 +1297,7 @@
                                         "anyOf": [
                                             {
                                                 "type": "string",
-                                                "maxLength": 12000
+                                                "maxLength": 20000
                                             },
                                             {
                                                 "type": "object",
@@ -1325,7 +1325,7 @@
                                                                         },
                                                                         "text": {
                                                                             "type": "string",
-                                                                            "maxLength": 12000
+                                                                            "maxLength": 20000
                                                                         }
                                                                     },
                                                                     "required": [

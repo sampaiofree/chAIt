@@ -18,7 +18,7 @@ class ContactTemplate
         'nodes.*.data.items.*.button.url' => [4000, 'url'],
         'nodes.*.data.items.*.button.copy_text' => [4000, 'copy'],
         'nodes.*.data.ai_initial_context' => [12000, 'initial_context'],
-        'nodes.*.data.ai_prompt' => [12000, 'prompt'],
+        'nodes.*.data.ai_prompt' => [20000, 'prompt'],
     ];
 
     public static function document(mixed $value): bool
@@ -206,7 +206,7 @@ class ContactTemplate
 
     public function prompt(mixed $value, array $snapshot): string
     {
-        $this->rendered($value, $snapshot, 12000, 'prompt', true);
+        $this->rendered($value, $snapshot, 20000, 'prompt', true);
         if (! is_array($value)) {
             return (string) $value;
         }
