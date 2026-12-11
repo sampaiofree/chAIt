@@ -631,7 +631,7 @@ async function loadThreads(append = false) {
         }
     }
 }
-async function loadHistory(sync = false) {
+async function loadHistory(sync = false, fromSync = false) {
     if (historyWindowShifted && !sync) return;
     if (!selected.value) return;
     const generation = ++historyGeneration;
@@ -802,9 +802,10 @@ async function loadHistory(sync = false) {
                     ) && !known.has(`${message.track_id || ''}:${message.id}`),
             ),
         ];
-        historyReadVersion.value = Number.isInteger(history.read_version)
-            ? history.read_version
-            : null;
+        if (!fromSync)
+            historyReadVersion.value = Number.isInteger(history.read_version)
+                ? history.read_version
+                : null;
         const hasNewInbound = available.some(
             (message) =>
                 !message.from_me &&
@@ -812,7 +813,12 @@ async function loadHistory(sync = false) {
                     `${message.track_id || ''}:${message.id}`,
                 ),
         );
-        if (renderedThreadId === target.id && !shouldFollow && hasNewInbound)
+        if (
+            !fromSync &&
+            renderedThreadId === target.id &&
+            !shouldFollow &&
+            hasNewInbound
+        )
             hasNewMessages.value = true;
         renderedThreadId = target.id;
         historyLimited.value = !!history.history_limited;
@@ -827,9 +833,11 @@ async function loadHistory(sync = false) {
         )) {
             void renewMedia(message, false);
         }
-        if (initial) restoreHistoryPosition();
-        else if (shouldFollow) scrollToLatest();
-        else updateLatestPosition();
+        if (!fromSync) {
+            if (initial) restoreHistoryPosition();
+            else if (shouldFollow) scrollToLatest();
+            else updateLatestPosition();
+        }
     } catch (error: any) {
         if ([401, 403, 404].includes(error?.status)) {
             completed = true;
@@ -1386,6 +1394,16 @@ function receiveChat(event: ChatUpdate) {
     if (accessInvalidated || event.workspace_id !== workspace.value.id) return;
     if (event.type === 'access.changed') {
         invalidateChatAccess();
+        return;
+    }
+    if (event.type === 'history.synced') {
+        if (event.thread_id) {
+            forgetChatCache(cacheKey(`history:${event.thread_id}`));
+            if (event.thread_id === selected.value?.id) {
+                liveMessages.delete(event.thread_id);
+                void loadHistory(false, true);
+            }
+        }
         return;
     }
     if (event.type === 'conversation.invalidate') {

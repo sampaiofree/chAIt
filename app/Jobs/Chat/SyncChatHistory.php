@@ -71,14 +71,9 @@ class SyncChatHistory implements ShouldBeUnique, ShouldQueue
             // HTTP happens outside database transactions and never creates domain entities.
             $response = $client->messages($thread->uazapiConnection, $thread->external_chat_id, interactive: false, limit: max(1, min(100, config('chat.history_sync_limit', 100))));
             $items = $response['messages'] ?? $response['data'] ?? $response['items'] ?? (array_is_list($response) ? $response : []);
-            foreach (array_slice(is_array($items) ? $items : [], 0, min(100, config('chat.history_sync_limit', 100))) as $item) {
-                if (! is_array($item) || ($item['chatid'] ?? data_get($item, 'key.remoteJid')) !== $thread->external_chat_id) {
-                    continue;
-                }
-                $message = $persistence->store($thread, $item);
-                if ($message) {
-                    app(ChatPublisher::class)->send($this->workspaceId, 'message.received', $persistence->serialize($message, $thread), $thread->id);
-                }
+            $items = array_slice(is_array($items) ? $items : [], 0, max(1, min(100, config('chat.history_sync_limit', 100))));
+            if ($persistence->storeHistory($thread, $items)) {
+                app(ChatPublisher::class)->send($this->workspaceId, 'history.synced', [], $thread->id);
             }
             Cache::add('chat-history-syncs:'.$this->workspaceId, 0, 3600);
             Cache::increment('chat-history-syncs:'.$this->workspaceId);

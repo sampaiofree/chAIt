@@ -10,6 +10,7 @@ use App\Models\Message;
 use App\Models\Thread;
 use App\Models\UazapiConnection;
 use App\Models\User;
+use App\Models\WorkspaceMembership;
 use App\Queue\Middleware\LowPriorityCapacity;
 use App\Services\Chat\ChatConnectionAccess;
 use App\Services\Chat\MessagePersistenceService;
@@ -19,7 +20,9 @@ use App\Services\Uazapi\UazapiClient;
 use Illuminate\Bus\UniqueLock;
 use Illuminate\Contracts\Queue\Job;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -320,4 +323,172 @@ it('does not treat a menu response without a message identity as a confirmed sen
     expect(Message::sole()->lifecycle_status)->toBe('confirmation_pending')->and(Message::sole()->external_message_id)->toBeNull();
     expect(ChatOperation::where('kind', 'reconcile')->count())->toBe(1);
     Http::assertSentCount(1);
+});
+
+function runMeasuredHistorySync(array $fixture): Collection
+{
+    Event::fake([ChatUpdate::class]);
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    try {
+        app()->call([new SyncChatHistory($fixture['thread']->id, $fixture['workspace']->id, $fixture['connection']->id, $fixture['user']->id, now()->timestamp), 'handle']);
+
+        return collect(DB::getQueryLog())->pluck('query');
+    } finally {
+        DB::disableQueryLog();
+        DB::flushQueryLog();
+    }
+}
+
+it('batches 100 new messages and publishes only one history notification per authorized attendant', function () {
+    config(['chat.enabled' => true]);
+    $f = localHistoryFixture();
+    foreach (range(1, 4) as $_) {
+        WorkspaceMembership::factory()->create(['workspace_id' => $f['workspace']->id, 'role' => 'agent', 'can_view_all' => true]);
+    }
+    // This attendant cannot see the assigned conversation.
+    WorkspaceMembership::factory()->create(['workspace_id' => $f['workspace']->id, 'role' => 'agent', 'can_view_all' => false, 'can_view_own' => true, 'can_view_unassigned' => false]);
+    $f['thread']->update(['unread_count' => 7, 'unread_version' => 12]);
+    $before = $f['thread']->fresh()->getAttributes();
+    $items = array_map(fn ($id) => [
+        'id' => 'batch-'.$id, 'chatid' => $f['thread']->external_chat_id,
+        'text' => 'body '.$id, 'fromMe' => $id % 2 === 0,
+        ...($id % 2 === 0 ? ['messageid' => 'wa-'.$id, 'track_id' => 'track-'.$id, 'messageTimestamp' => now()->subMinutes($id)->getTimestampMs()] : []),
+    ], range(1, 100));
+    Http::fake(['*/message/find' => Http::response(['messages' => $items])]);
+    $queries = runMeasuredHistorySync($f);
+    expect(Message::count())->toBe(100)
+        ->and($queries->filter(fn ($sql) => str_starts_with($sql, 'insert into "messages"')))->toHaveCount(1)
+        ->and($queries->filter(fn ($sql) => str_starts_with($sql, 'select * from "messages"')))->toHaveCount(1)
+        ->and($queries->filter(fn ($sql) => str_contains($sql, 'pg_advisory_xact_lock')))->toHaveCount(1)
+        ->and($f['thread']->fresh()->getAttributes())->toBe($before);
+    Event::assertDispatchedTimes(ChatUpdate::class, 5);
+    foreach (Event::dispatched(ChatUpdate::class) as [$event]) {
+        expect($event->broadcastWith())->toBe([
+            'type' => 'history.synced', 'workspace_id' => $f['workspace']->id,
+            'thread_id' => $f['thread']->id, 'data' => [],
+        ]);
+    }
+    Queue::assertNothingPushed();
+
+    // No timestamp in half the provider rows: fallback timestamps must still be idempotent.
+    $stored = Message::orderBy('id')->get()->map->getAttributes()->all();
+    $this->travel(61)->seconds();
+    Event::fake([ChatUpdate::class]);
+    $queries = runMeasuredHistorySync($f);
+    expect($queries->filter(fn ($sql) => preg_match('/^(insert into|update|delete from) "messages"/', $sql)))->toBeEmpty()
+        ->and(Message::orderBy('id')->get()->map->getAttributes()->all())->toBe($stored)
+        ->and($f['thread']->fresh()->getAttributes())->toBe($before);
+    Event::assertNotDispatched(ChatUpdate::class);
+});
+
+it('writes only actual history changes in one batch and never regresses message status', function () {
+    config(['chat.enabled' => true]);
+    $f = localHistoryFixture();
+    $store = app(MessagePersistenceService::class);
+    $items = [];
+    foreach (range(1, 100) as $id) {
+        $items[] = $data = ['id' => 'existing-'.$id, 'chatid' => $f['thread']->external_chat_id, 'text' => 'body '.$id, 'fromMe' => true, 'status' => 'read'];
+        $store->store($f['thread'], $data);
+    }
+    $before = Message::orderBy('id')->get()->keyBy('external_message_id');
+    $this->travel(61)->seconds();
+    $items[0]['text'] = 'edited body';
+    $items[1]['status'] = 'played';
+    $items[2]['status'] = 'sent'; // An older provider receipt is not a change.
+    Http::fake(['*/message/find' => Http::response(['messages' => $items])]);
+    $queries = runMeasuredHistorySync($f);
+    $writes = $queries->filter(fn ($sql) => preg_match('/^(insert into|update|delete from) "messages"/', $sql));
+    expect($writes)->toHaveCount(1)->and($writes->first())->toContain('on conflict ("id") do update');
+    $after = Message::orderBy('id')->get()->keyBy('external_message_id');
+    expect($after['existing-1']->body)->toBe('edited body')
+        ->and($after['existing-2']->lifecycle_status)->toBe('played')
+        ->and($after['existing-3']->lifecycle_status)->toBe('read');
+    foreach (range(3, 100) as $id) {
+        expect($after['existing-'.$id]->getAttributes())->toBe($before['existing-'.$id]->getAttributes());
+    }
+    Event::assertDispatchedTimes(ChatUpdate::class, 1);
+    Event::assertDispatched(ChatUpdate::class, fn ($event) => $event->broadcastWith()['type'] === 'history.synced');
+    Event::assertNotDispatched(ChatUpdate::class, fn ($event) => $event->broadcastWith()['type'] === 'message.received');
+    Event::fake([ChatUpdate::class]);
+    $queries = runMeasuredHistorySync($f);
+    expect($queries->filter(fn ($sql) => preg_match('/^(insert into|update|delete from) "messages"/', $sql)))->toBeEmpty();
+    Event::assertNotDispatched(ChatUpdate::class);
+});
+
+it('merges pending sends receipts and repeated identities within the same history batch', function () {
+    config(['chat.enabled' => true]);
+    $f = localHistoryFixture();
+    $store = app(MessagePersistenceService::class);
+    $pending = $store->store($f['thread'], ['track_id' => 'pending-track', 'fromMe' => true, 'text' => 'pending body', 'status' => 'queued']);
+    $store->receipts($f['thread'], ['pending-wa'], 'read');
+    $items = [
+        ['id' => 'pending-record', 'messageid' => 'pending-wa', 'track_id' => 'pending-track', 'status' => 'sent'],
+        ['id' => 'pending-wa', 'status' => 'delivered'],
+        ['id' => 'new-record', 'messageid' => 'new-wa', 'track_id' => 'new-track', 'fromMe' => true, 'text' => 'new body', 'messageType' => 'ptt', 'content' => ['audioMessage' => ['seconds' => 12, 'ptt' => true, 'mimetype' => 'audio/ogg', 'mediaKey' => 'secret']]],
+        ['id' => 'new-wa', 'status' => 'read'],
+    ];
+    $items = array_map(fn ($data) => [...$data, 'chatid' => $f['thread']->external_chat_id], $items);
+    Http::fake(['*/message/find' => Http::response(['messages' => $items])]);
+    runMeasuredHistorySync($f);
+    expect(Message::count())->toBe(2)->and($pending->fresh()->lifecycle_status)->toBe('read')
+        ->and($pending->fresh()->body)->toBe('pending body')->and($pending->fresh()->provider_message_id)->toBe('pending-record');
+    $new = Message::where('track_id', 'new-track')->sole();
+    expect($new->direction)->toBe('outbound')->and($new->lifecycle_status)->toBe('read')
+        ->and($new->provider_message_id)->toBe('new-record')->and($new->external_message_id)->toBe('new-wa')
+        ->and($new->body)->toBe('new body')->and($new->metadata)->toBe(['mime_type' => 'audio/ogg', 'duration_seconds' => 12, 'is_voice' => true]);
+    expect(json_encode($new->getAttributes()))->not->toContain('secret');
+    Event::assertDispatchedTimes(ChatUpdate::class, 1);
+    Event::fake([ChatUpdate::class]);
+    $queries = runMeasuredHistorySync($f);
+    expect($queries->filter(fn ($sql) => preg_match('/^(insert into|update|delete from) "messages"/', $sql)))->toBeEmpty();
+    Event::assertNotDispatched(ChatUpdate::class);
+});
+
+it('rolls back every history write and publishes nothing if a batch fails', function () {
+    config(['chat.enabled' => true]);
+    $f = localHistoryFixture();
+    $store = app(MessagePersistenceService::class);
+    $store->store($f['thread'], ['id' => 'stored', 'text' => 'original']);
+    $before = Message::sole()->getAttributes();
+    Http::fake(['*/message/find' => Http::response(['messages' => [
+        ['id' => 'stored', 'text' => 'edited', 'chatid' => $f['thread']->external_chat_id],
+        ['id' => 'new', 'text' => 'new', 'chatid' => $f['thread']->external_chat_id],
+    ]])]);
+    DB::listen(function ($query) {
+        if (str_starts_with($query->sql, 'insert into "messages"') && ! str_contains($query->sql, 'on conflict')) {
+            throw new RuntimeException('Simulated failure after the bulk insert');
+        }
+    });
+    runMeasuredHistorySync($f);
+    expect(Message::sole()->getAttributes())->toBe($before)
+        ->and(Cache::get('chat-history-failures:'.$f['workspace']->id))->toBe(1)
+        ->and(app(TransportContext::class)->background)->toBeFalse();
+    $lease = Cache::lock('chat-history-workspace:'.$f['workspace']->id.':0', 90);
+    expect($lease->get())->toBeTrue();
+    $lease->release();
+    Event::assertNotDispatched(ChatUpdate::class);
+});
+
+it('does not restore pre-reset history or touch another tenant with reused identities', function () {
+    config(['chat.enabled' => true]);
+    $f = localHistoryFixture();
+    $other = localHistoryFixture();
+    $store = app(MessagePersistenceService::class);
+    $foreign = $store->store($other['thread'], ['id' => 'shared', 'text' => 'private']);
+    $before = $foreign->fresh()->getAttributes();
+    DB::table('contact_resets')->insert(['workspace_id' => $f['workspace']->id, 'external_id' => $f['thread']->external_chat_id, 'reset_at' => now()->subMinute()]);
+    $items = [
+        ['id' => 'old', 'messageTimestamp' => now()->subHour()->getTimestampMs()],
+        ['id' => 'unknown-time'],
+        ['id' => 'shared', 'text' => 'current', 'messageTimestamp' => now()->getTimestampMs()],
+        ['id' => 'wrong-chat', 'chatid' => $other['thread']->external_chat_id.'different'],
+        ['text' => 'without identity'],
+    ];
+    $items = array_map(fn ($data) => ['chatid' => $f['thread']->external_chat_id, ...$data], $items);
+    Http::fake(['*/message/find' => Http::response(['messages' => $items])]);
+    runMeasuredHistorySync($f);
+    expect(Message::count())->toBe(2)->and($foreign->fresh()->getAttributes())->toBe($before)
+        ->and(Message::where('thread_id', $f['thread']->id)->sole()->body)->toBe('current');
+    Event::assertDispatchedTimes(ChatUpdate::class, 1);
 });

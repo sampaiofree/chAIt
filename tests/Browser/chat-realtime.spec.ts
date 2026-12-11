@@ -14,6 +14,17 @@ async function setup(page: Page, holdHistory = false, holdConnection = false) {
     let access = { allowed: true, status: 'connected' };
     let workspaceId = 0;
     let historyCalls = 0;
+    let readCalls = 0;
+    const historyUrls: string[] = [];
+    let historyMessages: any[] = [
+        {
+            id: 'history-1',
+            from_me: false,
+            type: 'text',
+            text: 'Mensagem do histórico',
+            timestamp: '2026-10-16T12:00:00Z',
+        },
+    ];
     let statusCalls = 0;
     let listCalls = 0;
     let avatarCalls = 0;
@@ -111,6 +122,7 @@ async function setup(page: Page, holdHistory = false, holdConnection = false) {
 
         if (path.endsWith('/messages')) {
             historyCalls++;
+            historyUrls.push(route.request().url());
 
             if (holdHistory) {
                 await historyGate;
@@ -118,21 +130,19 @@ async function setup(page: Page, holdHistory = false, holdConnection = false) {
 
             await route.fulfill({
                 json: {
-                    data: [
-                        {
-                            id: 'history-1',
-                            from_me: false,
-                            type: 'text',
-                            text: 'Mensagem do histórico',
-                            timestamp: '2026-10-16T12:00:00Z',
-                        },
-                    ],
+                    data: historyMessages,
                     read_version: 0,
                     next_cursor: null,
                 },
             });
 
             return;
+        }
+
+        if (path.endsWith('/read')) {
+            readCalls++;
+
+            return route.fulfill({ json: { data: thread } });
         }
 
         if (path.endsWith('/avatar')) {
@@ -186,7 +196,12 @@ async function setup(page: Page, holdHistory = false, holdConnection = false) {
     await expect(page).toHaveURL(/\/dashboard$/);
     await expect.poll(() => channel).not.toBe('');
     await expect.poll(() => historyCalls).toBe(1);
-    function emit(type: string, data: any) {
+    function emit(
+        type: string,
+        data: any,
+        threadId = 1,
+        eventWorkspaceId = workspaceId,
+    ) {
         if (type === 'connection.changed') {
             access = {
                 allowed:
@@ -205,8 +220,8 @@ async function setup(page: Page, holdHistory = false, holdConnection = false) {
                 channel,
                 data: JSON.stringify({
                     type,
-                    workspace_id: workspaceId,
-                    thread_id: 1,
+                    workspace_id: eventWorkspaceId,
+                    thread_id: threadId,
                     data,
                 }),
             }),
@@ -218,6 +233,11 @@ async function setup(page: Page, holdHistory = false, holdConnection = false) {
 
     return {
         emit,
+        setHistory: (messages: any[]) => {
+            historyMessages = messages;
+        },
+        historyUrls,
+        readCalls: () => readCalls,
         release: publishHistory,
         releaseConnection,
         counts: () => ({ historyCalls, statusCalls, listCalls }),
@@ -551,12 +571,10 @@ test('history stays out of IndexedDB and reload waits for local backend data', a
             request.onsuccess = () => {
                 const db = request.result;
                 const transaction = db.transaction('entries', 'readwrite');
-                transaction
-                    .objectStore('entries')
-                    .put({
-                        key: 'legacy:history:1',
-                        value: { data: [{ text: 'Legacy private history' }] },
-                    });
+                transaction.objectStore('entries').put({
+                    key: 'legacy:history:1',
+                    value: { data: [{ text: 'Legacy private history' }] },
+                });
                 transaction.oncomplete = () => {
                     db.close();
                     resolve();
@@ -591,4 +609,85 @@ test('history stays out of IndexedDB and reload waits for local backend data', a
     await expect(
         page.getByText('Mensagem do histórico', { exact: true }),
     ).toBeVisible();
+});
+
+test('a history sync reloads local messages once without syncing again or changing unread state and the list', async ({
+    page,
+}) => {
+    const state = await setup(page);
+    await expect(
+        page.getByText('Mensagem do histórico', { exact: true }),
+    ).toBeVisible();
+    state.emit('message.received', {
+        id: 'history-1',
+        from_me: false,
+        type: 'text',
+        text: 'Texto anterior no buffer ao vivo',
+        timestamp: '2026-10-16T12:00:00Z',
+    });
+    await expect(
+        page.getByText('Texto anterior no buffer ao vivo', { exact: true }),
+    ).toBeVisible();
+    state.emit('conversation.changed', {
+        ...state.thread,
+        revision: 2,
+        unread_count: 1,
+        unread_version: 1,
+    });
+    state.setHistory([
+        {
+            id: 'history-1',
+            from_me: false,
+            type: 'text',
+            text: 'Texto atualizado pela sincronização',
+            timestamp: '2026-10-16T12:00:00Z',
+        },
+        {
+            id: 'synced-2',
+            from_me: false,
+            type: 'text',
+            text: 'Mensagem recuperada',
+            timestamp: '2026-10-16T12:01:00Z',
+        },
+    ]);
+    state.emit('history.synced', {});
+    await expect(
+        page.getByText('Texto atualizado pela sincronização', { exact: true }),
+    ).toHaveCount(1);
+    await expect(
+        page.getByText('Mensagem recuperada', { exact: true }),
+    ).toHaveCount(1);
+    await expect(
+        page.getByText('Texto anterior no buffer ao vivo', { exact: true }),
+    ).toHaveCount(0);
+    await page.clock.install();
+    await page.clock.fastForward(65000);
+    expect(state.counts()).toEqual({
+        historyCalls: 2,
+        statusCalls: 0,
+        listCalls: 1,
+    });
+    expect(new URL(state.historyUrls[1]).search).toBe('');
+    expect(state.readCalls()).toBe(0);
+});
+
+test('history sync notifications for another conversation or workspace do not reload the open chat', async ({
+    page,
+}) => {
+    const state = await setup(page);
+    await expect(
+        page.getByText('Mensagem do histórico', { exact: true }),
+    ).toBeVisible();
+    state.emit('history.synced', {}, 2);
+    state.emit('history.synced', {}, 1, -1);
+    await page.clock.install();
+    await page.clock.fastForward(65000);
+    expect(state.counts()).toEqual({
+        historyCalls: 1,
+        statusCalls: 0,
+        listCalls: 1,
+    });
+    await expect(
+        page.getByText('Mensagem do histórico', { exact: true }),
+    ).toHaveCount(1);
 });
