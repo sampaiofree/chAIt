@@ -378,3 +378,63 @@ test('resource titles and inactivity survive autosave', async ({ page }) => {
         return [ai.ai_inactivity_seconds, ai.ai_fields?.[0]?.title];
     }).toEqual([301, 'Interesse no curso']);
 });
+
+for (const width of [1440, 390, 320]) {
+    test(`AI media drawer saves, cancels and filters without shifting cards at ${width}px`, async ({ page }, testInfo) => {
+        await page.setViewportSize({ width, height: 900 });
+        const endpoint = await createAiFlow(page, `Mídias e layout ${width}`);
+        await aiNode(page).click();
+        await page.getByRole('button', { name: 'Expandir configuração' }).click();
+        await page.getByRole('tab', { name: 'Saídas e recursos', exact: true }).click();
+        const routes = page.locator('.ai-routes-column');
+        const media = page.locator('.ai-media-section');
+        const routesBox = await routes.boundingBox();
+        const mediaBox = await media.boundingBox();
+        if (width === 1440) expect(mediaBox!.x).toBeGreaterThan(routesBox!.x + routesBox!.width);
+        else expect(mediaBox!.y).toBeGreaterThan(routesBox!.y);
+        await page.getByRole('button', { name: 'Adicionar mídia', exact: true }).click();
+        const drawer = page.getByRole('dialog', { name: 'Adicionar mídia', exact: true });
+        await expect(drawer.getByLabel('Nome da mídia')).toBeFocused();
+        await drawer.getByLabel('Nome da mídia').fill('Modelo do certificado');
+        await drawer.getByLabel('Arquivo', { exact: true }).setInputFiles('public/brand/symbol.png');
+        await drawer.getByLabel('Quando a IA deve enviar esta mídia?', { exact: true }).fill('Quando perguntar sobre o certificado.');
+        await drawer.getByRole('button', { name: 'Salvar mídia', exact: true }).click();
+        await expect(drawer).toBeHidden();
+        const edit = page.getByRole('button', { name: 'Editar mídia: Modelo do certificado', exact: true });
+        await expect(edit).toBeVisible();
+        await expect(edit.getByRole('img')).toBeVisible();
+        await edit.click();
+        const editor = page.getByRole('dialog', { name: 'Editar mídia', exact: true });
+        const box = await editor.boundingBox();
+        expect(Math.abs(box!.x + box!.width - width)).toBeLessThan(2);
+        await page.screenshot({ path: testInfo.outputPath(`ai-media-drawer-${width}.png`), animations: 'disabled' });
+        await editor.getByLabel('Nome da mídia').fill('Alteração descartada');
+        await editor.getByRole('button', { name: 'Cancelar', exact: true }).click();
+        await page.getByRole('button', { name: 'Descartar', exact: true }).click();
+        await expect(editor).toBeHidden();
+        await expect(edit).toBeFocused();
+        await edit.click();
+        await editor.getByLabel('Quando a IA deve enviar esta mídia?', { exact: true }).fill('Quando solicitar uma amostra da certificação.');
+        await editor.getByRole('button', { name: 'Salvar mídia', exact: true }).click();
+        const search = page.getByRole('searchbox', { name: 'Buscar mídia' });
+        await search.fill('inexistente');
+        await expect(page.getByText('Nenhuma mídia encontrada. Tente outro termo.')).toBeVisible();
+        await search.fill('certificação');
+        await expect(edit).toBeVisible();
+        await search.fill('');
+        await expect.poll(async () => {
+            const { data } = await (await page.request.get(`${endpoint}/assistant`)).json();
+            return data.flow.graph.nodes.find((node: { id: string }) => node.id === 'ai').data.ai_media?.[0]?.instruction;
+        }).toBe('Quando solicitar uma amostra da certificação.');
+        for (const theme of ['light', 'dark']) {
+            await page.emulateMedia({ colorScheme: theme === 'dark' ? 'dark' : 'light' });
+            await page.screenshot({ path: testInfo.outputPath(`ai-resources-${width}-${theme}.png`), animations: 'disabled' });
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await page.reload();
+        await expect(page.getByLabel('Nome do fluxo')).toBeEnabled();
+        await aiNode(page).click();
+        await page.getByRole('tab', { name: 'Saídas e recursos', exact: true }).click();
+        await expect(edit).toBeVisible();
+    });
+}

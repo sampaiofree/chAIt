@@ -155,13 +155,86 @@ function clone<T>(value: T): T {
     return JSON.parse(JSON.stringify(value));
 }
 
-class FlowRequestError extends Error {
+export class FlowRequestError extends Error {
     readonly errors: Record<string, string[]>;
-
-    constructor(message: string, errors: Record<string, string[]>) {
+    readonly status: number;
+    constructor(
+        message: string,
+        errors: Record<string, string[]> = {},
+        status = 0,
+    ) {
         super(message);
         this.errors = errors;
+        this.status = status;
     }
+}
+
+export async function flowRequest<T>(
+    url: string,
+    init?: RequestInit,
+): Promise<T> {
+    let response: Response;
+
+    try {
+        response = await fetch(url, init);
+    } catch {
+        throw new FlowRequestError(
+            'Não foi possível conectar ao servidor. Verifique sua conexão e tente novamente. Suas alterações locais foram preservadas.',
+        );
+    }
+
+    let result;
+
+    try {
+        result = await response.json();
+    } catch {
+        throw new FlowRequestError(
+            'O servidor retornou uma resposta inválida. Tente novamente. Suas alterações locais foram preservadas.',
+            {},
+            response.status,
+        );
+    }
+
+    if (!result || typeof result !== 'object' || Array.isArray(result)) {
+        throw new FlowRequestError(
+            'O servidor retornou uma resposta inválida.',
+            {},
+            response.status,
+        );
+    }
+
+    if (!response.ok) {
+        const errors: Record<string, string[]> = {};
+
+        if (result.errors && typeof result.errors === 'object') {
+            for (const [path, messages] of Object.entries(result.errors)) {
+                if (Array.isArray(messages)) {
+                    errors[path] = messages.filter(
+                        (message): message is string =>
+                            typeof message === 'string',
+                    );
+                }
+            }
+        }
+
+        throw new FlowRequestError(
+            Object.values(errors).flat().join(' ') ||
+                (typeof result.message === 'string' && result.message) ||
+                'Não foi possível concluir a operação. Tente novamente.',
+            errors,
+            response.status,
+        );
+    }
+
+    if (!result.data || typeof result.data !== 'object') {
+        throw new FlowRequestError(
+            'O servidor retornou uma resposta inválida.',
+            {},
+            response.status,
+        );
+    }
+
+    return result.data as T;
 }
 
 export function useFlowAssistant(options: {
@@ -220,6 +293,7 @@ export function useFlowAssistant(options: {
     let debounce: ReturnType<typeof setTimeout> | undefined;
     let poll: ReturnType<typeof setTimeout> | undefined;
     let flushing: Promise<boolean> | null = null;
+    let invalidSignature: string | null = null;
     let disposed = false;
     let applying = false;
     let refreshing = false;
@@ -241,36 +315,35 @@ export function useFlowAssistant(options: {
         generation: state.value?.session?.generation ?? null,
         draft_revision: state.value?.session?.revision ?? null,
     });
-    async function request(path: string, method = 'GET', body?: unknown) {
-        const response = await fetch(endpoint + path, {
-            method,
-            credentials: 'same-origin',
-            headers: {
-                Accept: 'application/json',
-                'Content-Type': 'application/json',
-                'X-Flow-Edit-Token': options.editToken,
-                'X-CSRF-TOKEN':
-                    document.querySelector<HTMLMetaElement>(
-                        'meta[name="csrf-token"]',
-                    )?.content || '',
-            },
-            body: body === undefined ? undefined : JSON.stringify(body),
-        });
-        const result = await response.json().catch(() => ({}));
-
-        if (!response.ok) {
-            if (response.status === 409) {
+    async function request<T = AssistantState>(
+        path: string,
+        method = 'GET',
+        body?: unknown,
+    ) {
+        try {
+            return await flowRequest<T>(endpoint + path, {
+                method,
+                credentials: 'same-origin',
+                headers: {
+                    Accept: 'application/json',
+                    'Content-Type': 'application/json',
+                    'X-Flow-Edit-Token': options.editToken,
+                    'X-CSRF-TOKEN':
+                        document.querySelector<HTMLMetaElement>(
+                            'meta[name="csrf-token"]',
+                        )?.content || '',
+                },
+                body: body === undefined ? undefined : JSON.stringify(body),
+            });
+        } catch (caught) {
+            if (caught instanceof FlowRequestError && caught.status === 409) {
                 conflict.value = true;
             }
 
-            throw new FlowRequestError(
-                result.message || 'Não foi possível sincronizar o editor.',
-                result.errors || {},
-            );
+            throw caught;
         }
-
-        return result.data;
     }
+
     async function apply(incoming: AssistantState) {
         applying = true;
         state.value = incoming;
@@ -439,7 +512,11 @@ export function useFlowAssistant(options: {
             clearBackup();
         }
 
-        if (!running.value && !conflict.value) {
+        if (
+            !running.value &&
+            !conflict.value &&
+            JSON.stringify(options.snapshot()) !== invalidSignature
+        ) {
             debounce = setTimeout(() => {
                 void flush();
             }, 500);
@@ -485,11 +562,17 @@ export function useFlowAssistant(options: {
                     'PUT',
                     { ...expected, ...snapshot },
                 );
+
+                if (!incoming.flow?.graph || !Number.isInteger(incoming.flow.revision)) {
+                    throw new FlowRequestError('O servidor retornou uma resposta inválida. Suas alterações locais foram preservadas.');
+                }
+
                 // Keystrokes during the request stay local and are flushed in the next revision.
                 state.value = incoming;
                 baseline = snapshot;
                 acknowledged = signature;
                 error.value = '';
+                invalidSignature = null;
                 options.onSaved(snapshot, incoming);
 
                 if (JSON.stringify(options.snapshot()) === signature) {
@@ -509,7 +592,20 @@ export function useFlowAssistant(options: {
                         ? caught.message
                         : 'Não foi possível salvar o fluxo.';
 
-                if (!conflict.value && options.canEdit() && !disposed) {
+                if (
+                    caught instanceof FlowRequestError &&
+                    caught.status === 422
+                ) {
+                    invalidSignature = signature;
+                    clearTimeout(debounce);
+                }
+
+                if (
+                    !conflict.value &&
+                    options.canEdit() &&
+                    !disposed &&
+                    invalidSignature !== signature
+                ) {
                     debounce = setTimeout(() => void flush(), 2000);
                 }
 
@@ -561,7 +657,7 @@ export function useFlowAssistant(options: {
         }
 
         try {
-            models.value = await request('/assistant/models');
+            models.value = await request<string[]>('/assistant/models');
         } catch (caught) {
             error.value =
                 caught instanceof Error

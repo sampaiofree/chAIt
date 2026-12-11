@@ -27,8 +27,9 @@ const props = withDefaults(
         description?: string;
         busy?: boolean;
         dirty?: boolean;
+        placement?: 'center' | 'right';
     }>(),
-    { busy: false, dirty: false, description: '' },
+    { busy: false, dirty: false, description: '', placement: 'center' },
 );
 const emit = defineEmits<{ 'update:open': [value: boolean] }>();
 const discardOpen = ref(false);
@@ -73,6 +74,7 @@ function restoreFocus(event: Event) {
         <DialogContent
             :show-close-button="false"
             class="app-form-dialog"
+            :class="{ 'app-form-dialog--drawer': placement === 'right' }"
             @open-auto-focus="focusForm"
             @close-auto-focus="restoreFocus"
             @interact-outside="busy && $event.preventDefault()"

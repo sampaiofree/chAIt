@@ -124,3 +124,15 @@ A inspeção visual usa capturas de tela nos dois temas e uma revisão da sessã
 `/admin/usuarios` ocupa toda a largura disponível, com espaçamento igual ao de Configurações. Criação e edição usam `AppFormDialog`, com proteção de descarte e bloqueio durante envio. A URL de edição continua válida e abre o modal sobre a lista; busca, filtro e página são preservados.
 
 Somente o administrador da plataforma pode criar workspaces adicionais pela ação **Novo workspace** de cada usuário. O nome é obrigatório (até 255 caracteres). O usuário selecionado recebe o papel de proprietário; cada ambiente nasce vazio, com integrações e equipe independentes. A criação não troca o workspace ativo nem adiciona o administrador à equipe. O novo workspace aparece no seletor existente após atualizar os dados. Não há novo limite de quantidade. Cadastro inicial e criação adicional compartilham a criação transacional de workspace e vínculo; Equipe mantém suas regras de vínculo de contas.
+
+## Bloco IA — saídas e recursos — 11/12/2026
+
+A aba **Saídas e recursos** usa cards independentes. Quando o painel tem pelo menos 780 px de largura útil, caminhos e saída automática ocupam 40% da área, e mídias, 60%. No painel lateral e em telas menores, as áreas ficam empilhadas. Tags e campos autorizados continuam disponíveis abaixo, em cards próprios. As cores usam os tokens existentes dos temas claro e escuro.
+
+O botão **Adicionar caminho** fica junto ao título, com contador e estado vazio. A saída automática mostra **Continuar → destino**, usando a conexão real do fluxo. A aba ativa tem destaque e contador de caminhos e recursos. O cabeçalho da configuração expandida mantém Salvar acessível durante a rolagem, preservando o salvamento automático.
+
+Mídias usam cards com prévia de imagem ou ícone do tipo, arquivo, nome opcional e resumo da instrução. A busca considera nome, arquivo e instrução. Adicionar/editar abre um drawer à direita, em tela cheia nos celulares estreitos, reutilizando `AppFormDialog`: foco contido, retorno ao acionador, proteção de descarte e bloqueio durante envio. O arquivo só é enviado ao clicar em **Salvar mídia**; Cancelar não modifica o recurso existente. Uploads continuam sujeitos aos limites e permissões do backend. As outras configurações mantêm o salvamento automático.
+
+A cobertura de navegador verifica layout responsivo, upload, edição, descarte, busca, persistência após recarregar e permissões de tags/campos. Não altera execução da IA, conexões ou contratos de dados.
+
+Validação local: build e checagem TypeScript aprovados; 14 testes de navegador aprovados, incluindo larguras de 320 a 1440 px, edição de mídia e regressão do diálogo compartilhado. Capturas revisadas em `artifacts/design-review/bloco-ia-*`.

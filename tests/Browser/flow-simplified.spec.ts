@@ -43,6 +43,7 @@ test('autosave persists and only one browser tab can edit', async ({
         )
         .toBe('Fluxo salvo automaticamente');
     await expect(page.getByText('Todas as alterações salvas')).toBeVisible();
+    await expect(page.getByText('Fluxo salvo com sucesso.', { exact: true })).toHaveCount(0);
     const other = await context.newPage();
     await other.goto(endpoint);
     await expect(other.getByLabel('Nome do fluxo')).toBeDisabled();
@@ -67,7 +68,7 @@ test('autosave persists and only one browser tab can edit', async ({
 test('an incomplete flow cannot be activated', async ({ page }) => {
     await createFlow(page);
     await page.getByRole('button', { name: 'Ativar', exact: true }).click();
-    await expect(page.getByRole('dialog')).toContainText('Conecte e configure');
+    await expect(page.getByText(/Conecte e configure/)).toBeVisible();
     await expect(page.getByText('Inativo', { exact: true })).toBeVisible();
 });
 
@@ -393,4 +394,143 @@ test('editor guides configuration and keeps the canvas selection when returning 
     await panel.getByRole('button', { name: 'Fechar painel' }).click();
     await expect(panel).toBeHidden();
     await expect(startNode).toBeFocused();
+});
+
+test('manual save shows loading immediately and confirms only after the server responds', async ({
+    page,
+}) => {
+    const endpoint = await createFlow(page);
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(`**${endpoint}/editor-state`, async (route) => {
+        await pending;
+        await route.continue();
+    });
+    await page.getByLabel('Nome do fluxo').fill('Salvamento manual confirmado');
+    await page
+        .getByRole('button', { name: 'Salvar alterações', exact: true })
+        .click();
+    await expect(
+        page.getByRole('button', { name: 'Salvando...', exact: true }),
+    ).toBeDisabled();
+    await expect(
+        page.getByRole('button', { name: 'Ativar', exact: true }),
+    ).toBeDisabled();
+    await expect(
+        page.getByText('Fluxo salvo com sucesso.', { exact: true }),
+    ).toHaveCount(0);
+    release();
+    await expect(
+        page.getByText('Fluxo salvo com sucesso.', { exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole('button', { name: 'Salvar alterações', exact: true }),
+    ).toBeEnabled();
+});
+
+test('validation errors keep local changes and do not retry on the next poll', async ({
+    page,
+}) => {
+    const endpoint = await createFlow(page);
+    let requests = 0;
+    await page.route(`**${endpoint}/editor-state`, async (route) => {
+        requests++;
+        await route.fulfill({
+            status: 422,
+            json: {
+                message: 'Nome inválido.',
+                errors: { name: ['Informe um nome válido.'] },
+            },
+        });
+    });
+    await page.getByLabel('Nome do fluxo').fill('Nome local preservado');
+    await page
+        .getByRole('button', { name: 'Salvar alterações', exact: true })
+        .click();
+    await expect(
+        page.getByText('Informe um nome válido.', { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByLabel('Nome do fluxo')).toBeFocused();
+    await expect(
+        page.getByRole('button', { name: 'Salvar alterações', exact: true }),
+    ).toBeEnabled();
+    await page.waitForTimeout(6500);
+    expect(requests).toBe(1);
+    await expect(page.getByLabel('Nome do fluxo')).toHaveValue(
+        'Nome local preservado',
+    );
+    await page.getByLabel('Nome do fluxo').fill('Nome corrigido');
+    await expect.poll(() => requests).toBe(2);
+    await expect(
+        page.getByText('Fluxo salvo com sucesso.', { exact: true }),
+    ).toHaveCount(0);
+});
+
+test('activation and deactivation release loading after invalid responses and connection errors', async ({
+    page,
+}) => {
+    const endpoint = await createFlow(page);
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    let requests = 0;
+    await page.route(`**${endpoint}/activate`, async (route) => {
+        requests++;
+        await pending;
+        await route.fulfill({
+            status: 502,
+            contentType: 'text/html',
+            body: '<html>Bad gateway</html>',
+        });
+    });
+    await page.getByRole('button', { name: 'Ativar', exact: true }).click();
+    await expect(
+        page.getByRole('button', { name: 'Ativando...', exact: true }),
+    ).toBeDisabled();
+    await expect(
+        page.getByRole('button', { name: 'Salvar alterações', exact: true }),
+    ).toBeDisabled();
+    await expect(
+        page.getByText('Fluxo ativado com sucesso.', { exact: true }),
+    ).toHaveCount(0);
+    release();
+    await expect(
+        page.getByText(/O servidor retornou uma resposta inválida/),
+    ).toBeVisible();
+    await expect(
+        page.getByRole('button', { name: 'Ativar', exact: true }),
+    ).toBeEnabled();
+    expect(requests).toBe(1);
+    await page.getByRole('button', { name: 'Fechar notificação' }).click();
+    await page.route(`**${endpoint}/activate`, (route) =>
+        route.fulfill({ json: { data: { is_active: true } } }),
+    );
+    await page.getByRole('button', { name: 'Ativar', exact: true }).click();
+    await expect(
+        page.getByText('Fluxo ativado com sucesso.', { exact: true }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Fechar notificação' }).click();
+    await page.route(`**${endpoint}/deactivate`, (route) =>
+        route.abort('connectionfailed'),
+    );
+    await page.getByRole('button', { name: 'Inativar', exact: true }).click();
+    await expect(
+        page.getByRole('button', { name: 'Inativando...', exact: true, includeHidden: true }),
+    ).toBeDisabled();
+    await page
+        .getByRole('dialog')
+        .getByRole('button', { name: 'Confirmar', exact: true })
+        .click();
+    await expect(
+        page.getByText(/Não foi possível conectar ao servidor/),
+    ).toBeVisible();
+    await expect(
+        page.getByRole('button', { name: 'Inativar', exact: true }),
+    ).toBeEnabled();
+    await expect(
+        page.getByText('Fluxo inativado com sucesso.', { exact: true }),
+    ).toHaveCount(0);
 });

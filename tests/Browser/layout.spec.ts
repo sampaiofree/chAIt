@@ -1861,10 +1861,10 @@ test('assistant permissions persist in the editor with overwrite disabled by def
         .getByRole('button', { name: 'Adicionar mídia', exact: true })
         .click();
     await page.getByLabel('Arquivo', { exact: true }).setInputFiles('public/brand/symbol.png');
-    await expect(page.locator('.ai-resource summary').filter({ hasText: 'symbol.png' })).toBeVisible();
     await page
-        .getByLabel('Quando enviar a mídia', { exact: true })
+        .getByLabel('Quando a IA deve enviar esta mídia?', { exact: true })
         .fill('Quando solicitar o catálogo.');
+    await page.getByRole('button', { name: 'Salvar mídia', exact: true }).click();
     await page
         .getByRole('button', { name: 'Autorizar tag', exact: true })
         .click();
@@ -1901,7 +1901,7 @@ test('assistant permissions persist in the editor with overwrite disabled by def
     await expect(
         page.getByLabel('Quando preencher o campo', { exact: true }),
     ).toHaveValue('Registrar o curso escolhido.');
-    await expect(page.locator('.ai-resource summary').filter({ hasText: 'symbol.png' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Editar mídia: symbol.png', exact: true })).toBeVisible();
     await page
         .getByLabel('Permitir sobrescrever valor existente')
         .check();
@@ -1911,12 +1911,11 @@ test('assistant permissions persist in the editor with overwrite disabled by def
         path: testInfo.outputPath('assistant-mobile.png'),
         fullPage: true,
     });
-    await page.locator('.ai-resource summary').filter({ hasText: 'symbol.png' }).click();
     await page
-        .getByRole('button', { name: 'Remover mídia 1', exact: true })
+        .getByRole('button', { name: 'Remover mídia: symbol.png', exact: true })
         .click();
     await expect(
-        page.getByLabel('Quando enviar a mídia', { exact: true }),
+        page.getByLabel('Quando a IA deve enviar esta mídia?', { exact: true }),
     ).toHaveCount(0);
 });
 

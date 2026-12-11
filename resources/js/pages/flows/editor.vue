@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAppNotifications } from '@/composables/useAppNotifications';
 import AppNotice from '@/components/AppNotice.vue';
 import AppFieldHelp from '@/components/AppFieldHelp.vue';
 import { useMediaQuery } from '@vueuse/core';
@@ -17,6 +18,7 @@ import {
 import FlowContentButtonEditor from '@/components/FlowContentButtonEditor.vue';
 import FlowConnectionEdge from '@/components/FlowConnectionEdge.vue';
 import FlowMediaPreview from '@/components/FlowMediaPreview.vue';
+import AiMediaResources from '@/components/AiMediaResources.vue';
 import { useFlowContentReorder } from '@/composables/useFlowContentReorder';
 import type { ContentButton } from '@/lib/flowContentButton';
 import FlowMenuEditor from '@/components/FlowMenuEditor.vue';
@@ -51,6 +53,8 @@ import AppSelect from '@/components/AppSelect.vue';
 import FlowNode from '@/components/FlowNode.vue';
 import FlowAssistantWindow from '@/components/FlowAssistantWindow.vue';
 import {
+    flowRequest,
+    FlowRequestError,
     useFlowAssistant,
     type FlowCatalog,
     type FlowGraph,
@@ -223,6 +227,8 @@ const definitions = props.catalog.nodes
     .filter((node) => node.type !== 'start')
     .map((node) => ({ type: node.type as FlowKind, label: node.label }));
 const { dialog, alert, confirm, prompt, finish } = useAppDialog();
+const { notify } = useAppNotifications();
+const operation = ref<'save' | 'activate' | 'deactivate' | null>(null);
 const kindLabels = Object.fromEntries(
     props.catalog.nodes.map((node) => [node.type, node.label]),
 ) as Record<FlowKind, string>;
@@ -939,7 +945,7 @@ const {
     model: assistantModel,
 } = assistant;
 const editorControlsDisabled = computed(
-    () => !canEdit.value || aiRunning.value || assistantBusy.value,
+    () => !canEdit.value || aiRunning.value || assistantBusy.value || operation.value !== null,
 );
 const organizing = ref(false);
 const layoutNodes = computed(() =>
@@ -1010,7 +1016,10 @@ const assistantBusy = computed(
     () => assistantRequestBusy.value || assistant.replacing.value,
 );
 watch(editorControlsDisabled, (disabled) => {
-    if (disabled) promptDialog.value?.close();
+    if (disabled) {
+        promptDialog.value?.close();
+        menu.value = { open: false, context: null };
+    }
 });
 const selectedPending = computed(() =>
     selected.value
@@ -1452,12 +1461,10 @@ async function createReference(kind: 'fields' | 'tags') {
     }
 }
 
-function addAiResource(kind: 'media' | 'tags' | 'fields') {
+function addAiResource(kind: 'tags' | 'fields') {
     if (!selected.value) return;
     const data = selected.value.data;
     const item = { id: crypto.randomUUID(), instruction: '' };
-    if (kind === 'media' && (data.ai_media?.length || 0) < 20)
-        (data.ai_media ??= []).push(item);
     if (kind === 'tags' && (data.ai_tags?.length || 0) < 50)
         (data.ai_tags ??= []).push(item);
     if (kind === 'fields' && (data.ai_fields?.length || 0) < 50)
@@ -1471,6 +1478,21 @@ function addAiResource(kind: 'media' | 'tags' | 'fields') {
         resource.open = true;
         resource.querySelector<HTMLElement>('select, input[type="file"]')?.focus();
     });
+}
+function saveAiMedia(item: AiMedia) {
+    if (!selected.value || editorControlsDisabled.value) return;
+    const items = (selected.value.data.ai_media ??= []);
+    const index = items.findIndex(({ id }) => id === item.id);
+    if (index >= 0) items.splice(index, 1, item);
+    else if (items.length < 20) items.push(item);
+    markDirty();
+}
+function removeAiMedia(id: string) {
+    if (!selected.value || editorControlsDisabled.value) return;
+    selected.value.data.ai_media = selected.value.data.ai_media?.filter(
+        (item) => item.id !== id,
+    );
+    markDirty();
 }
 function aiMediaName(item: AiMedia) {
     const asset = reference.value.assets.find(
@@ -1491,6 +1513,17 @@ async function uploadMedia(
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
     if (!file) return;
+    try {
+        await uploadMediaFile(file, item);
+    } finally {
+        input.value = '';
+    }
+}
+async function uploadMediaFile(
+    file: File,
+    item: Pick<FlowItem, 'asset_id' | 'media_type' | 'original_name'>,
+    persist = true,
+): Promise<boolean> {
     const body = new FormData();
     body.append('file', file);
     try {
@@ -1522,15 +1555,15 @@ async function uploadMedia(
             !reference.value.assets.some((asset) => asset.id === result.data.id)
         )
             reference.value.assets.push(result.data);
-        markDirty();
+        if (persist) markDirty();
+        return true;
     } catch (error) {
         await alert(
             error instanceof Error
                 ? error.message
                 : 'Não foi possível enviar o arquivo.',
         );
-    } finally {
-        input.value = '';
+        return false;
     }
 }
 async function removeNode() {
@@ -1622,7 +1655,7 @@ function onMoveEnd() {
         view.zoom === viewport.value.zoom
     )
         return;
-    if (canEdit.value) {
+    if (!editorControlsDisabled.value) {
         viewport.value = { x: view.x, y: view.y, zoom: view.zoom };
         markDirty();
     }
@@ -1645,14 +1678,71 @@ async function reloadLatest() {
         );
     }
 }
-async function publish() {
-    if (!canEdit.value || aiRunning.value || assistantBusy.value) return;
-    if (!(await assistant.flush())) {
-        revealValidationError(draftErrors.value);
-        return;
+function focusSaveError() {
+    revealValidationError(draftErrors.value);
+    if (draftErrors.value.name) {
+        document
+            .querySelector<HTMLInputElement>('[aria-label="Nome do fluxo"]')
+            ?.focus();
     }
+}
+function notifySaveError() {
+    if (assistantError.value) return;
+    notify(
+        Object.values(draftErrors.value).flat().join(' ') ||
+            assistantError.value ||
+            'Não foi possível salvar. Verifique o bloqueio de edição e tente novamente. Suas alterações locais foram preservadas.',
+        { variant: 'error' },
+    );
+}
+async function saveManually() {
+    if (
+        operation.value ||
+        !canEdit.value ||
+        aiRunning.value ||
+        assistantBusy.value ||
+        assistantConflict.value ||
+        blockNameInvalid.value
+    )
+        return;
+    operation.value = 'save';
     try {
-        const response = await fetch(
+        if (await assistant.flush()) {
+            notify('Fluxo salvo com sucesso.', { variant: 'success' });
+        } else {
+            notifySaveError();
+        }
+    } catch (error) {
+        notify(
+            error instanceof Error
+                ? error.message
+                : 'Não foi possível salvar o fluxo.',
+            { variant: 'error' },
+        );
+    } finally {
+        operation.value = null;
+        await nextTick();
+        if (status.value === 'error') focusSaveError();
+    }
+}
+async function publish() {
+    if (
+        operation.value ||
+        !canEdit.value ||
+        aiRunning.value ||
+        assistantBusy.value ||
+        status.value === 'saving' ||
+        assistantConflict.value ||
+        blockNameInvalid.value
+    )
+        return;
+    operation.value = 'activate';
+    try {
+        if (!(await assistant.flush())) {
+            notifySaveError();
+            return;
+        }
+        const result = await flowRequest<{ is_active: boolean }>(
             `/workspaces/${props.workspace.id}/flows/${props.flow.id}/activate`,
             {
                 method: 'POST',
@@ -1669,39 +1759,51 @@ async function publish() {
                 body: JSON.stringify({ revision: revision.value }),
             },
         );
-        const result = await response.json();
-        publicationErrors.value = result.errors || {};
-        if (!response.ok && revealValidationError(publicationErrors.value))
-            return;
-        if (!response.ok)
+        if (result.is_active !== true)
             throw new Error(
-                Object.values(result.errors || {})
-                    .flat()
-                    .join(' ') ||
-                    result.message ||
-                    'Não foi possível ativar.',
+                'O servidor não confirmou a ativação do fluxo. Tente novamente.',
             );
+        publicationErrors.value = {};
         flowIsActive.value = true;
         editLocked.value = false;
         clearTimeout(lockTimer);
         assistantOpen.value = false;
+        notify('Fluxo ativado com sucesso.', { variant: 'success' });
     } catch (error) {
-        await alert(
-            error instanceof Error ? error.message : 'Não foi possível ativar.',
+        publicationErrors.value =
+            error instanceof FlowRequestError ? error.errors : {};
+        notify(
+            error instanceof Error
+                ? error.message
+                : 'Não foi possível ativar o fluxo.',
+            { variant: 'error' },
         );
+    } finally {
+        operation.value = null;
+        await nextTick();
+        if (status.value === 'error') focusSaveError();
+        revealValidationError(publicationErrors.value);
     }
 }
 async function deactivate() {
     if (
+        operation.value ||
         !flowIsActive.value ||
-        !(await confirm(
-            'Inativar este fluxo? As execuções em andamento serão encerradas.',
-            'Inativar fluxo',
-        ))
+        aiRunning.value ||
+        assistantBusy.value ||
+        status.value === 'saving'
     )
         return;
+    operation.value = 'deactivate';
     try {
-        const response = await fetch(
+        if (
+            !(await confirm(
+                'Inativar este fluxo? As execuções em andamento serão encerradas.',
+                'Inativar fluxo',
+            ))
+        )
+            return;
+        const result = await flowRequest<{ is_active: boolean }>(
             `/workspaces/${props.workspace.id}/flows/${props.flow.id}/deactivate`,
             {
                 method: 'POST',
@@ -1715,17 +1817,22 @@ async function deactivate() {
                 credentials: 'same-origin',
             },
         );
-        const result = await response.json();
-        if (!response.ok)
-            throw new Error(result.message || 'Não foi possível inativar.');
+        if (result.is_active !== false)
+            throw new Error(
+                'O servidor não confirmou a inativação do fluxo. Tente novamente.',
+            );
         flowIsActive.value = false;
         void renewEditLock();
+        notify('Fluxo inativado com sucesso.', { variant: 'success' });
     } catch (error) {
-        await alert(
+        notify(
             error instanceof Error
                 ? error.message
-                : 'Não foi possível inativar.',
+                : 'Não foi possível inativar o fluxo.',
+            { variant: 'error' },
         );
+    } finally {
+        operation.value = null;
     }
 }
 function onBeforeUnload(event: BeforeUnloadEvent) {
@@ -1785,7 +1892,7 @@ onBeforeUnmount(() =>
             <div class="flow-title">
                 <Input
                     v-model="flowName"
-                    :disabled="!canEdit || aiRunning || assistantBusy"
+                    :disabled="editorControlsDisabled"
                     aria-label="Nome do fluxo"
                     @input="markDirty"
                 /><small role="status">{{
@@ -1801,10 +1908,18 @@ onBeforeUnmount(() =>
                 }}</small>
             </div>
             <div class="top-actions">
+                <AppButton
+                    v-if="!flowIsActive"
+                    variant="secondary"
+                    :loading="operation === 'save' || status === 'saving'"
+                    :disabled="editorControlsDisabled || !assistant.loaded.value || blockNameInvalid || assistantConflict"
+                    @click="saveManually"
+                >{{ operation === 'save' || status === 'saving' ? 'Salvando...' : 'Salvar alterações' }}</AppButton>
                 <FlowTransferActions
                     :endpoint="`/workspaces/${props.workspace.id}/flows/${props.flow.id}`"
                     :edit-token="editToken"
                     :disabled="
+                        operation !== null ||
                         !canEdit ||
                         aiRunning ||
                         assistantBusy ||
@@ -1819,7 +1934,7 @@ onBeforeUnmount(() =>
                 />
                 <AppButton
                     variant="secondary"
-                    :disabled="!canEdit"
+                    :disabled="editorControlsDisabled"
                     @click="assistantOpen = !assistantOpen"
                     ><Bot :size="16" />Assistente IA</AppButton
                 >
@@ -1839,14 +1954,18 @@ onBeforeUnmount(() =>
                 <AppButton
                     v-if="flowIsActive"
                     variant="secondary"
+                    :loading="operation === 'deactivate'"
+                    :disabled="operation !== null || aiRunning || assistantBusy || status === 'saving'"
                     @click="deactivate"
                 >
-                    Inativar
+                    {{ operation === 'deactivate' ? 'Inativando...' : 'Inativar' }}
                 </AppButton>
                 <AppButton
                     v-else
                     class="publish-button"
+                    :loading="operation === 'activate'"
                     :disabled="
+                        operation !== null ||
                         !canEdit ||
                         !assistant.loaded.value ||
                         aiRunning ||
@@ -1858,7 +1977,7 @@ onBeforeUnmount(() =>
                     @click="publish"
                     variant="primary"
                 >
-                    Ativar
+                    {{ operation === 'activate' ? 'Ativando...' : 'Ativar' }}
                 </AppButton>
             </div>
         </header>
@@ -1894,10 +2013,10 @@ onBeforeUnmount(() =>
                         </div>
                         <div class="ai-save-bar">
                             <AppButton
-                                :loading="status === 'saving'"
+                                :loading="operation === 'save' || status === 'saving'"
                                 :disabled="editorControlsDisabled || blockNameInvalid || status === 'conflict'"
-                                @click="assistant.flush()"
-                            >Salvar alterações</AppButton>
+                                @click="saveManually"
+                            >{{ operation === 'save' || status === 'saving' ? 'Salvando...' : 'Salvar alterações' }}</AppButton>
                             <small role="status">{{
                                 status === 'saved' ? 'Todas as alterações salvas'
                                 : status === 'dirty' ? 'Alterações aguardando salvamento'
@@ -1947,6 +2066,7 @@ onBeforeUnmount(() =>
                         >
                             <component :is="tab.icon" :size="16" aria-hidden="true" />
                             {{ tab.label }}
+                            <span v-if="tab.id === 'outputs'" class="ai-count ai-tab-count" aria-hidden="true">{{ (selected.data.ai_outputs?.length || 0) + (selected.data.ai_media?.length || 0) + (selected.data.ai_tags?.length || 0) + (selected.data.ai_fields?.length || 0) }}</span>
                             <span v-if="aiTabErrors[tab.id]?.length" class="ai-tab-error-indicator">
                                 <span class="sr-only">com erro</span>
                             </span>
@@ -2302,336 +2422,309 @@ onBeforeUnmount(() =>
                                     </div>
                                 </template>
                                 <template v-else-if="tab.id === 'outputs'">
-                                    <template
-                                        v-if="
-                                            selected.data.ai_outputs !==
-                                            undefined
-                                        "
-                                    >
-                                        <FlowFieldHelp label="Caminhos">A IA escolhe pelo contexto e pelas instruções. Pode enviar uma última mensagem antes de seguir. Sem conexão, a saída encerra o fluxo.</FlowFieldHelp>
-                                        <details
-                                            v-for="(output, index) in selected
-                                                .data.ai_outputs"
-                                            :key="output.id"
-                                            class="ai-path"
-                                            :data-ai-path-id="output.id"
-                                            :data-issue-field="!output.label.trim() || !output.instruction.trim() ? 'ai_outputs' : undefined"
-                                            :name="`ai-path-${selected.id}`"
-                                        >
-                                            <summary>
-                                                <strong>{{
-                                                    output.label ||
-                                                    'Novo caminho'
-                                                }}</strong
-                                                ><small>{{
-                                                    aiDestination(
-                                                        `ai_exit:${output.id}`,
-                                                    )
-                                                }}</small>
-                                            </summary>
-                                            <label class="field-label"
-                                                >Nome do caminho<Input
-                                                    v-model="output.label"
-                                                    maxlength="120"
-                                                    @input="changeMenu"
-                                            /></label>
-                                            <label class="field-label"
-                                                >Quando seguir este
-                                                caminho?<Textarea
-                                                    v-model="output.instruction"
-                                                    rows="3"
-                                                    maxlength="2000"
-                                                    @input="changeMenu"
-                                            /></label>
-                                            <div class="item-heading">
-                                                <strong
-                                                    >Saída
-                                                    {{ index + 1 }}</strong
-                                                >
-                                                <div>
-                                                    <AppIconButton
-                                                        :disabled="index === 0"
-                                                        @click="
-                                                            moveAiOutput(
-                                                                index,
-                                                                -1,
-                                                            )
+                                    <div class="ai-outputs-grid" :class="{ 'ai-outputs-grid--legacy': selected.data.ai_outputs === undefined }">
+                                        <div v-if="selected.data.ai_outputs !== undefined" class="ai-routes-column">
+                                            <section
+                                                v-if="selected.data.ai_outputs !== undefined"
+                                                class="ai-section-card"
+                                            >
+                                                <template v-if="selected.data.ai_outputs !== undefined">
+                                                    <div class="ai-section-heading">
+                                                        <h3>
+                                                            Caminhos
+                                                            <span class="ai-count">{{
+                                                                selected.data.ai_outputs.length
+                                                            }}</span>
+                                                        </h3>
+                                                        <AppButton
+                                                            variant="secondary"
+                                                            class="ai-add-path"
+                                                            @click="addAiOutput"
+                                                            ><Plus :size="16" aria-hidden="true" />
+                                                            Adicionar caminho</AppButton
+                                                        >
+                                                    </div>
+                                                    <p class="ai-section-description">
+                                                        Defina quando a IA deve seguir para outro bloco.
+                                                    </p>
+                                                    <FlowFieldHelp label="Como a IA escolhe um caminho?"
+                                                        >A IA escolhe pelo contexto e pelas instruções. Pode
+                                                        enviar uma última mensagem antes de seguir. Sem
+                                                        conexão, a saída encerra o fluxo.</FlowFieldHelp
+                                                    >
+                                                    <details
+                                                        v-for="(output, index) in selected.data.ai_outputs"
+                                                        :key="output.id"
+                                                        class="ai-path"
+                                                        :data-ai-path-id="output.id"
+                                                        :data-issue-field="
+                                                            !output.label.trim() ||
+                                                            !output.instruction.trim()
+                                                                ? 'ai_outputs'
+                                                                : undefined
                                                         "
-                                                        label="Mover saída para cima"
-                                                        ><ChevronUp :size="16"
-                                                    /></AppIconButton>
-                                                    <AppIconButton
-                                                        :disabled="
-                                                            index ===
-                                                            selected.data
-                                                                .ai_outputs
-                                                                .length -
-                                                                1
-                                                        "
-                                                        @click="
-                                                            moveAiOutput(
-                                                                index,
-                                                                1,
-                                                            )
-                                                        "
-                                                        label="Mover saída para baixo"
-                                                        ><ChevronDown
-                                                            :size="16"
-                                                    /></AppIconButton>
-                                                    <AppIconButton
-                                                        @click="
-                                                            removeAiOutput(
-                                                                index,
-                                                            )
-                                                        "
-                                                        label="Remover saída"
-                                                        ><X :size="16"
-                                                    /></AppIconButton>
+                                                        :name="`ai-path-${selected.id}`"
+                                                    >
+                                                        <summary>
+                                                            <strong>{{
+                                                                output.label || 'Novo caminho'
+                                                            }}</strong
+                                                            ><small>{{
+                                                                aiDestination(`ai_exit:${output.id}`)
+                                                            }}</small>
+                                                        </summary>
+                                                        <label class="field-label"
+                                                            >Nome do caminho<Input
+                                                                v-model="output.label"
+                                                                maxlength="120"
+                                                                @input="changeMenu"
+                                                        /></label>
+                                                        <label class="field-label"
+                                                            >Quando seguir este caminho?<Textarea
+                                                                v-model="output.instruction"
+                                                                rows="3"
+                                                                maxlength="2000"
+                                                                @input="changeMenu"
+                                                        /></label>
+                                                        <div class="item-heading">
+                                                            <strong>Saída {{ index + 1 }}</strong>
+                                                            <div>
+                                                                <AppIconButton
+                                                                    :disabled="index === 0"
+                                                                    @click="moveAiOutput(index, -1)"
+                                                                    label="Mover saída para cima"
+                                                                    ><ChevronUp :size="16"
+                                                                /></AppIconButton>
+                                                                <AppIconButton
+                                                                    :disabled="
+                                                                        index ===
+                                                                        selected.data.ai_outputs.length - 1
+                                                                    "
+                                                                    @click="moveAiOutput(index, 1)"
+                                                                    label="Mover saída para baixo"
+                                                                    ><ChevronDown :size="16"
+                                                                /></AppIconButton>
+                                                                <AppIconButton
+                                                                    @click="removeAiOutput(index)"
+                                                                    label="Remover saída"
+                                                                    ><X :size="16"
+                                                                /></AppIconButton>
+                                                            </div>
+                                                        </div>
+                                                    </details>
+                                                    <p
+                                                        v-if="!selected.data.ai_outputs.length"
+                                                        class="ai-paths-empty"
+                                                    >
+                                                        <strong>Nenhum caminho criado</strong>
+                                                        A IA continuará conversando até ocorrer uma saída
+                                                        automática ou alguém assumir o atendimento.
+                                                    </p>
+                                                </template>
+                                            </section>
+                                            <section
+                                                v-if="selected.data.ai_outputs !== undefined"
+                                                class="ai-section-card ai-automatic"
+                                            >
+                                                <h3>Saída automática</h3>
+                                                <p class="ai-section-description">
+                                                    Usada em caso de falha, tempo sem resposta ou limite de
+                                                    mensagens.
+                                                </p>
+                                                <div class="ai-route-preview">
+                                                    <span>Continuar</span><span aria-hidden="true">→</span>
+                                                    <small>{{ aiDestination('continue') }}</small>
                                                 </div>
-                                            </div>
-                                        </details>
-                                        <AppButton
-                                            variant="secondary"
-                                            class="ai-add-path"
-                                            @click="addAiOutput"
-                                        >
-                                            <Plus :size="16" aria-hidden="true" />
-                                            Adicionar caminho
-                                        </AppButton>
-                                        <p
-                                            v-if="
-                                                !selected.data.ai_outputs.length
-                                            "
-                                            class="condition-help"
-                                        >
-                                            A IA continuará conversando até
-                                            ocorrer uma saída automática ou
-                                            alguém assumir o atendimento.
-                                        </p>
-                                        <div class="ai-automatic">
-                                            <FlowFieldHelp label="Saída automática · Continuar">Usada em caso de falha, tempo sem resposta ou limite de mensagens.</FlowFieldHelp>
-                                            <small>{{
-                                                aiDestination('continue')
-                                            }}</small>
+                                            </section>
                                         </div>
-                                    </template>
 
-                                    <div class="ai-resource-group" data-issue-field="ai_media">
-                                        <h3><FlowFieldHelp label="Mídias">Até 20 arquivos de 20 MiB. Cada
-                                            arquivo tem uma tentativa de envio
-                                            por sessão, sem legenda.</FlowFieldHelp></h3>
-                                        <details
-                                            v-for="(item, index) in selected
-                                                .data.ai_media"
-                                            :key="item.id"
-                                            class="ai-resource"
-                                            :data-ai-resource-id="item.id"
-                                        >
-                                            <summary>{{ item.title?.trim() || (aiMediaName(item)) }}</summary>
-                                            <small v-if="item.title?.trim()">{{ aiMediaName(item) }}</small>
-                                            <label class="field-label">Título interno (opcional)
-                                                <Input v-model="item.title" maxlength="120" @input="markDirty" />
-                                            </label>
-
-                                            <label class="field-label"
-                                                >Arquivo
-                                                <input
-                                                    type="file"
-                                                    accept=".jpg,.jpeg,.png,.webp,.gif,.mp4,.mp3,.ogg,.pdf,.doc,.docx,.xls,.xlsx,.txt"
-                                                    @change="
-                                                        uploadMedia(
-                                                            $event,
-                                                            item,
-                                                        )
-                                                    "
-                                                />
-                                            </label>
-                                            <label class="field-label"
-                                                >Quando enviar a mídia
-                                                <Textarea
-                                                    v-model="item.instruction"
-                                                    maxlength="2000"
-                                                    rows="3"
-                                                    placeholder="Ex.: enviar quando o cliente solicitar o catálogo."
-                                                    @input="markDirty"
-                                                />
-                                            </label>
-                                            <AppButton
-                                                variant="secondary"
-                                                @click="
-                                                    selected.data.ai_media?.splice(
-                                                        index,
-                                                        1,
-                                                    );
-                                                    markDirty();
-                                                "
-                                                >Remover mídia
-                                                {{ index + 1 }}</AppButton
-                                            >
-                                        </details>
-                                        <AppButton
-                                            variant="secondary"
-                                            :disabled="
-                                                (selected.data.ai_media
-                                                    ?.length || 0) >= 20
-                                            "
-                                            @click="addAiResource('media')"
-                                            >Adicionar mídia</AppButton
-                                        >
+                                        <div class="ai-section-card">
+                                            <AiMediaResources
+                                                :key="selected.id"
+                                                :items="selected.data.ai_media || []"
+                                                :disabled="editorControlsDisabled"
+                                                :preview-base-url="mediaPreviewBaseUrl"
+                                                :name="aiMediaName"
+                                                :upload="(file, item) => uploadMediaFile(file, item, false)"
+                                                @save="saveAiMedia"
+                                                @remove="removeAiMedia"
+                                            />
+                                        </div>
                                     </div>
-                                    <div class="ai-resource-group" data-issue-field="ai_tags">
-                                        <h3><FlowFieldHelp label="Tags">Autorize apenas as tags que a IA
-                                            poderá adicionar. Tags existentes
-                                            serão preservadas.</FlowFieldHelp></h3>
-                                        <details
-                                            v-for="(item, index) in selected
-                                                .data.ai_tags"
-                                            :key="item.id"
-                                            class="ai-resource"
-                                            :data-ai-resource-id="item.id"
-                                        >
-                                            <summary>{{ item.title?.trim() || (reference.tags.find(tag => tag.id === item.tag_id)?.name || 'Selecionar etiqueta') }}</summary>
-                                            <small v-if="item.title?.trim()">{{ reference.tags.find(tag => tag.id === item.tag_id)?.name || 'Selecionar etiqueta' }}</small>
-                                            <label class="field-label">Título interno (opcional)
-                                                <Input v-model="item.title" maxlength="120" @input="markDirty" />
-                                            </label>
-                                            <label class="field-label"
-                                                >Etiqueta autorizada
-                                                <AppSelect
-                                                    v-model.number="item.tag_id"
-                                                    :aria-label="`Tag autorizada ${index + 1}`"
-                                                    @change="markDirty"
+                                    <div class="ai-permissions-grid">
+                                        <div class="ai-resource-group" data-issue-field="ai_tags">
+                                            <h3>
+                                                <FlowFieldHelp label="Tags"
+                                                    >Autorize apenas as tags que a IA poderá adicionar. Tags
+                                                    existentes serão preservadas.</FlowFieldHelp
                                                 >
-                                                    <option :value="undefined">
-                                                        Selecione uma tag
-                                                    </option>
-                                                    <option
-                                                        v-for="tag in reference.tags"
-                                                        :key="tag.id"
-                                                        :value="tag.id"
+                                            </h3>
+                                            <details
+                                                v-for="(item, index) in selected.data.ai_tags"
+                                                :key="item.id"
+                                                class="ai-resource"
+                                                :data-ai-resource-id="item.id"
+                                            >
+                                                <summary>
+                                                    {{
+                                                        item.title?.trim() ||
+                                                        reference.tags.find((tag) => tag.id === item.tag_id)
+                                                            ?.name ||
+                                                        'Selecionar etiqueta'
+                                                    }}
+                                                </summary>
+                                                <small v-if="item.title?.trim()">{{
+                                                    reference.tags.find((tag) => tag.id === item.tag_id)
+                                                        ?.name || 'Selecionar etiqueta'
+                                                }}</small>
+                                                <label class="field-label"
+                                                    >Título interno (opcional)
+                                                    <Input
+                                                        v-model="item.title"
+                                                        maxlength="120"
+                                                        @input="markDirty"
+                                                    />
+                                                </label>
+                                                <label class="field-label"
+                                                    >Etiqueta autorizada
+                                                    <AppSelect
+                                                        v-model.number="item.tag_id"
+                                                        :aria-label="`Tag autorizada ${index + 1}`"
+                                                        @change="markDirty"
                                                     >
-                                                        {{ tag.name }}
-                                                    </option>
-                                                </AppSelect>
-                                            </label>
-                                            <label class="field-label"
-                                                >Quando aplicar a tag
-                                                {{ index + 1 }}
-                                                <Textarea
-                                                    v-model="item.instruction"
-                                                    maxlength="2000"
-                                                    rows="3"
-                                                    @input="markDirty"
-                                                />
-                                            </label>
+                                                        <option :value="undefined">
+                                                            Selecione uma tag
+                                                        </option>
+                                                        <option
+                                                            v-for="tag in reference.tags"
+                                                            :key="tag.id"
+                                                            :value="tag.id"
+                                                        >
+                                                            {{ tag.name }}
+                                                        </option>
+                                                    </AppSelect>
+                                                </label>
+                                                <label class="field-label"
+                                                    >Quando aplicar a tag
+                                                    {{ index + 1 }}
+                                                    <Textarea
+                                                        v-model="item.instruction"
+                                                        maxlength="2000"
+                                                        rows="3"
+                                                        @input="markDirty"
+                                                    />
+                                                </label>
+                                                <AppButton
+                                                    variant="secondary"
+                                                    @click="
+                                                        selected.data.ai_tags?.splice(index, 1);
+                                                        markDirty();
+                                                    "
+                                                    >Remover permissão de tag {{ index + 1 }}</AppButton
+                                                >
+                                            </details>
                                             <AppButton
                                                 variant="secondary"
-                                                @click="
-                                                    selected.data.ai_tags?.splice(
-                                                        index,
-                                                        1,
-                                                    );
-                                                    markDirty();
-                                                "
-                                                >Remover permissão de tag
-                                                {{ index + 1 }}</AppButton
+                                                :disabled="(selected.data.ai_tags?.length || 0) >= 50"
+                                                @click="addAiResource('tags')"
+                                                >Autorizar tag</AppButton
                                             >
-                                        </details>
-                                        <AppButton
-                                            variant="secondary"
-                                            :disabled="
-                                                (selected.data.ai_tags
-                                                    ?.length || 0) >= 50
-                                            "
-                                            @click="addAiResource('tags')"
-                                            >Autorizar tag</AppButton
-                                        >
-                                    </div>
-                                    <div class="ai-resource-group" data-issue-field="ai_fields">
-                                        <h3><FlowFieldHelp label="Campos personalizados">Autorize campos de texto. Com
-                                            sobrescrita permitida, a última
-                                            gravação vence.</FlowFieldHelp></h3>
-                                        <details
-                                            v-for="(item, index) in selected
-                                                .data.ai_fields"
-                                            :key="item.id"
-                                            class="ai-resource"
-                                            :data-ai-resource-id="item.id"
-                                        >
-                                            <summary>{{ item.title?.trim() || (reference.fields.find(field => field.id === item.field_id)?.name || 'Selecionar campo') }}</summary>
-                                            <small v-if="item.title?.trim()">{{ reference.fields.find(field => field.id === item.field_id)?.name || 'Selecionar campo' }}</small>
-                                            <label class="field-label">Título interno (opcional)
-                                                <Input v-model="item.title" maxlength="120" @input="markDirty" />
-                                            </label>
-                                            <label class="field-label"
-                                                >Campo autorizado
-                                                {{ index + 1 }}
-                                                <AppSelect
-                                                    v-model.number="
-                                                        item.field_id
-                                                    "
-                                                    :aria-label="`Campo autorizado ${index + 1}`"
-                                                    @change="markDirty"
+                                        </div>
+                                        <div class="ai-resource-group" data-issue-field="ai_fields">
+                                            <h3>
+                                                <FlowFieldHelp label="Campos personalizados"
+                                                    >Autorize campos de texto. Com sobrescrita permitida, a
+                                                    última gravação vence.</FlowFieldHelp
                                                 >
-                                                    <option :value="undefined">
-                                                        Selecione um campo
-                                                    </option>
-                                                    <option
-                                                        v-for="field in reference.fields.filter(
-                                                            (field) =>
-                                                                field.type ===
-                                                                'text',
-                                                        )"
-                                                        :key="field.id"
-                                                        :value="field.id"
-                                                    >
-                                                        {{ field.name }}
-                                                    </option>
-                                                </AppSelect>
-                                            </label>
-                                            <label class="field-label"
-                                                >Quando preencher o campo
-                                                <Textarea
-                                                    v-model="item.instruction"
-                                                    maxlength="2000"
-                                                    rows="3"
-                                                    placeholder="Explique quando preencher e qual informação registrar."
-                                                    @input="markDirty"
-                                                />
-                                            </label>
-                                            <label class="ai-overwrite"
-                                                ><input
-                                                    v-model="
-                                                        item.allow_overwrite
-                                                    "
-                                                    type="checkbox"
-                                                    @change="markDirty"
-                                                />Permitir sobrescrever valor
-                                                existente</label
+                                            </h3>
+                                            <details
+                                                v-for="(item, index) in selected.data.ai_fields"
+                                                :key="item.id"
+                                                class="ai-resource"
+                                                :data-ai-resource-id="item.id"
                                             >
-                                            <FlowFieldHelp label="Quando permitir a sobrescrita?">Use quando o contato puder corrigir um valor já registrado. Com esta opção desativada, a IA só preenche campos vazios.</FlowFieldHelp>
+                                                <summary>
+                                                    {{
+                                                        item.title?.trim() ||
+                                                        reference.fields.find(
+                                                            (field) => field.id === item.field_id,
+                                                        )?.name ||
+                                                        'Selecionar campo'
+                                                    }}
+                                                </summary>
+                                                <small v-if="item.title?.trim()">{{
+                                                    reference.fields.find(
+                                                        (field) => field.id === item.field_id,
+                                                    )?.name || 'Selecionar campo'
+                                                }}</small>
+                                                <label class="field-label"
+                                                    >Título interno (opcional)
+                                                    <Input
+                                                        v-model="item.title"
+                                                        maxlength="120"
+                                                        @input="markDirty"
+                                                    />
+                                                </label>
+                                                <label class="field-label"
+                                                    >Campo autorizado
+                                                    {{ index + 1 }}
+                                                    <AppSelect
+                                                        v-model.number="item.field_id"
+                                                        :aria-label="`Campo autorizado ${index + 1}`"
+                                                        @change="markDirty"
+                                                    >
+                                                        <option :value="undefined">
+                                                            Selecione um campo
+                                                        </option>
+                                                        <option
+                                                            v-for="field in reference.fields.filter(
+                                                                (field) => field.type === 'text',
+                                                            )"
+                                                            :key="field.id"
+                                                            :value="field.id"
+                                                        >
+                                                            {{ field.name }}
+                                                        </option>
+                                                    </AppSelect>
+                                                </label>
+                                                <label class="field-label"
+                                                    >Quando preencher o campo
+                                                    <Textarea
+                                                        v-model="item.instruction"
+                                                        maxlength="2000"
+                                                        rows="3"
+                                                        placeholder="Explique quando preencher e qual informação registrar."
+                                                        @input="markDirty"
+                                                    />
+                                                </label>
+                                                <label class="ai-overwrite"
+                                                    ><input
+                                                        v-model="item.allow_overwrite"
+                                                        type="checkbox"
+                                                        @change="markDirty"
+                                                    />Permitir sobrescrever valor existente</label
+                                                >
+                                                <FlowFieldHelp label="Quando permitir a sobrescrita?"
+                                                    >Use quando o contato puder corrigir um valor já
+                                                    registrado. Com esta opção desativada, a IA só preenche
+                                                    campos vazios.</FlowFieldHelp
+                                                >
+                                                <AppButton
+                                                    variant="secondary"
+                                                    @click="
+                                                        selected.data.ai_fields?.splice(index, 1);
+                                                        markDirty();
+                                                    "
+                                                    >Remover permissão de campo {{ index + 1 }}</AppButton
+                                                >
+                                            </details>
                                             <AppButton
                                                 variant="secondary"
-                                                @click="
-                                                    selected.data.ai_fields?.splice(
-                                                        index,
-                                                        1,
-                                                    );
-                                                    markDirty();
-                                                "
-                                                >Remover permissão de campo
-                                                {{ index + 1 }}</AppButton
+                                                :disabled="(selected.data.ai_fields?.length || 0) >= 50"
+                                                @click="addAiResource('fields')"
+                                                >Autorizar campo</AppButton
                                             >
-                                        </details>
-                                        <AppButton
-                                            variant="secondary"
-                                            :disabled="
-                                                (selected.data.ai_fields
-                                                    ?.length || 0) >= 50
-                                            "
-                                            @click="addAiResource('fields')"
-                                            >Autorizar campo</AppButton
-                                        >
+                                        </div>
                                     </div>
                                 </template>
                                 <template v-else>
@@ -3430,8 +3523,8 @@ onBeforeUnmount(() =>
                 @keydown="onCanvasKeydown"
             >
                 <VueFlow
-                    :nodes-draggable="canEdit && !aiRunning && !assistantBusy"
-                    :nodes-connectable="canEdit && !aiRunning && !assistantBusy"
+                    :nodes-draggable="!editorControlsDisabled"
+                    :nodes-connectable="!editorControlsDisabled"
                     :elements-selectable="true"
                     v-model:nodes="nodes"
                     v-model:edges="edges"
@@ -3513,7 +3606,7 @@ onBeforeUnmount(() =>
                         Remover conexão
                     </AppButton>
                     <AppButton
-                        :disabled="!canEdit || aiRunning || assistantBusy"
+                        :disabled="editorControlsDisabled"
                         @click="toggleGlobalMenu"
                         variant="primary"
                     >
@@ -3607,7 +3700,7 @@ onBeforeUnmount(() =>
         :open="assistantOpen"
         :state="assistantState"
         :running="aiRunning"
-        :busy="assistantBusy"
+        :busy="assistantBusy || operation !== null"
         :error="assistantError"
         :models="assistantModels"
         v-model:model="assistantModel"
@@ -5023,5 +5116,143 @@ onBeforeUnmount(() =>
 }
 .settings-panel .ai-editor-tab[data-state='active'] {
     color: var(--link);
+}
+</style>
+
+<style scoped>
+.settings-panel {
+    container-type: inline-size;
+}
+.ai-outputs-grid,
+.ai-routes-column,
+.ai-permissions-grid {
+    display: grid;
+    min-width: 0;
+    gap: 16px;
+    align-items: start;
+}
+.ai-section-card,
+.ai-permissions-grid > .ai-resource-group {
+    min-width: 0;
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--card);
+}
+.ai-section-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+.ai-section-heading h3,
+.ai-automatic h3 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 15px;
+    font-weight: 600;
+}
+.ai-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    padding: 2px 6px;
+    border-radius: 6px;
+    color: var(--muted-foreground);
+    background: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+}
+.ai-tab-count {
+    margin-inline-start: 2px;
+}
+.ai-section-heading .ai-add-path {
+    width: auto;
+    margin: 0;
+    min-height: 40px;
+}
+.ai-section-description {
+    margin-block: 8px 12px;
+    color: var(--muted-foreground);
+    font-size: 13px;
+    line-height: 1.5;
+}
+.ai-paths-empty {
+    display: grid;
+    gap: 6px;
+    padding: 20px 12px;
+    margin-top: 16px;
+    border: 1px dashed var(--border);
+    border-radius: 8px;
+    color: var(--muted-foreground);
+    font-size: 13px;
+    text-align: center;
+}
+.ai-paths-empty strong {
+    color: var(--foreground);
+}
+.ai-automatic {
+    margin: 0;
+}
+.ai-route-preview {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 12px;
+    border-radius: 8px;
+    background: var(--muted);
+    font-size: 13px;
+}
+.ai-route-preview > span:first-child {
+    font-weight: 600;
+}
+.ai-permissions-grid {
+    margin-top: 16px;
+}
+.settings-panel .ai-editor-tab[data-state='active'] {
+    background: var(--accent);
+    box-shadow: inset 0 -2px var(--primary);
+    font-weight: 600;
+}
+.settings-panel--ai #ai-section-outputs {
+    background: transparent;
+    border: 0;
+    padding-inline: 0;
+}
+.settings-panel--ai .ai-screen-header {
+    position: sticky;
+    top: calc(-1 * var(--page-block-padding));
+    z-index: 3;
+    padding-block: 12px;
+    background: var(--ai-page);
+    border-bottom: 1px solid var(--border);
+}
+@container (min-width: 780px) {
+    .ai-outputs-grid {
+        grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    }
+    .ai-outputs-grid--legacy {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .ai-permissions-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .ai-section-card,
+    .ai-permissions-grid > .ai-resource-group {
+        padding: 20px;
+    }
+}
+@container (max-width: 360px) {
+    .ai-section-card,
+    .ai-permissions-grid > .ai-resource-group {
+        padding: 12px;
+    }
+    .ai-tab-count {
+        display: none;
+    }
 }
 </style>
