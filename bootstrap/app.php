@@ -5,6 +5,7 @@ use App\Http\Middleware\EnsurePasswordChanged;
 use App\Http\Middleware\HandleAppearance;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\ResolveTenant;
+use App\Http\Middleware\TrackWorkspaceActivity;
 use Illuminate\Auth\Middleware\Authorize;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Contracts\Session\Middleware\AuthenticatesSessions;
@@ -62,6 +63,7 @@ return Application::configure(basePath: dirname(__DIR__))
             ResolveTenant::class,
             EnsurePasswordChanged::class,
             EnsureAccountActive::class,
+            TrackWorkspaceActivity::class,
             HandleAppearance::class,
             HandleInertiaRequests::class,
             // Bound response headers on full page loads; HTML keeps all preloads.

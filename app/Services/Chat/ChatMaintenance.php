@@ -2,10 +2,13 @@
 
 namespace App\Services\Chat;
 
+use App\Jobs\Chat\ProcessChatOperation;
 use App\Models\ChatOperation;
+use App\Models\Message;
 use App\Models\UazapiConnection;
 use App\Models\UazapiInbox;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
 class ChatMaintenance
@@ -14,6 +17,13 @@ class ChatMaintenance
     {
         UazapiInbox::where('status', 'pending')->where('expires_at', '>', now())->where(fn ($q) => $q->whereNull('dispatched_at')->orWhere('dispatched_at', '<', now()->subMinutes(2)))->eachById(fn ($inbox) => app(InboundEvents::class)->dispatch($inbox));
         ChatOperation::where('status', 'pending')->where('expires_at', '>', now())->where(fn ($q) => $q->whereNull('dispatched_at')->orWhere('dispatched_at', '<', now()->subMinutes(4)))->eachById(fn ($operation) => app(ChatOperations::class)->dispatch($operation));
+        ChatOperation::where('status', 'confirmation_pending')->whereNotNull('thread_id')->whereNotNull('track_id')
+            ->whereIn('kind', ['send', 'send_file', 'transport', 'reconcile'])->where('read_attempts', '<', 5)
+            ->where('expires_at', '>', now())->where('dispatched_at', '<', now()->subMinutes(5))
+            ->eachById(function ($operation) {
+                ProcessChatOperation::dispatch($operation->id)->onQueue('outbound')->afterCommit();
+                $operation->update(['dispatched_at' => now()]);
+            });
         ChatOperation::where('status', 'running')->where('updated_at', '<', now()->subMinutes(4))->eachById(function ($operation): void {
             $reading = in_array($operation->kind, ['history', 'avatar', 'media', 'read'], true);
             $operation->update(['status' => $reading ? 'pending' : 'confirmation_pending']);
@@ -47,6 +57,6 @@ class ChatMaintenance
 
     public function metrics(): array
     {
-        return ['provider' => UazapiConnection::query()->limit(1000)->get()->map(fn ($connection) => ['connection_id' => $connection->id, 'limited_last_hour' => (int) Cache::get('chat-provider:connection:'.$connection->id.':limited', 0), 'last_latency_ms' => Cache::get('chat-provider:connection:'.$connection->id.':latency_ms'), 'activated_at' => $connection->activated_at, 'last_webhook_at' => $connection->chat_last_webhook_at])->all(), 'inbound_pending' => UazapiInbox::where('status', 'pending')->count(), 'inbound_oldest_at' => UazapiInbox::where('status', 'pending')->min('created_at'), 'inbound_failed' => UazapiInbox::where('status', 'failed')->count(), 'operations_pending' => ChatOperation::whereIn('status', ['pending', 'running'])->count(), 'operations_oldest_at' => ChatOperation::whereIn('status', ['pending', 'running'])->min('created_at'), 'temporary_expiring_hour' => UazapiInbox::whereNotNull('payload')->where('expires_at', '<=', now()->addHour())->count()];
+        return ['history' => ['messages' => Message::count(), 'storage_bytes' => (int) DB::selectOne("select pg_total_relation_size('messages') as bytes")->bytes], 'provider' => UazapiConnection::query()->limit(1000)->get()->map(fn ($connection) => ['connection_id' => $connection->id, 'limited_last_hour' => (int) Cache::get('chat-provider:connection:'.$connection->id.':limited', 0), 'last_latency_ms' => Cache::get('chat-provider:connection:'.$connection->id.':latency_ms'), 'activated_at' => $connection->activated_at, 'last_webhook_at' => $connection->chat_last_webhook_at, 'provider_availability' => $connection->provider_availability, 'history_syncs_last_hour' => (int) Cache::get('chat-history-syncs:'.$connection->workspace_id, 0), 'history_failures_last_hour' => (int) Cache::get('chat-history-failures:'.$connection->workspace_id, 0)])->all(), 'inbound_pending' => UazapiInbox::where('status', 'pending')->count(), 'inbound_oldest_at' => UazapiInbox::where('status', 'pending')->min('created_at'), 'inbound_failed' => UazapiInbox::where('status', 'failed')->count(), 'operations_pending' => ChatOperation::whereIn('status', ['pending', 'running'])->count(), 'operations_oldest_at' => ChatOperation::whereIn('status', ['pending', 'running'])->min('created_at'), 'temporary_expiring_hour' => UazapiInbox::whereNotNull('payload')->where('expires_at', '<=', now()->addHour())->count()];
     }
 }

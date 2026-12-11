@@ -6,6 +6,7 @@ use App\Jobs\Chat\ProcessChatOperation;
 use App\Jobs\Chat\ProcessConnectionOperation;
 use App\Models\ChatOperation;
 use App\Models\FlowExecution;
+use App\Models\Message;
 use App\Models\Thread;
 use App\Models\UazapiConnection;
 use Illuminate\Support\Facades\Log;
@@ -48,6 +49,24 @@ class ChatOperations
         return ['status' => 'queued', 'track_id' => $track];
     }
 
+    public function reconcile(Message $message): void
+    {
+        if (! $message->track_id) {
+            return;
+        }
+        $operation = ChatOperation::where('uazapi_connection_id', $message->uazapi_connection_id)
+            ->where('track_id', $message->track_id)->whereIn('kind', ['send', 'send_file', 'transport', 'reconcile'])->first();
+        if (! $operation) {
+            $operation = ChatOperation::firstOrCreate([
+                'uazapi_connection_id' => $message->uazapi_connection_id, 'track_id' => $message->track_id, 'kind' => 'reconcile',
+            ], [
+                'workspace_id' => $message->workspace_id, 'thread_id' => $message->thread_id,
+                'status' => 'pending', 'expires_at' => now()->addHours(config('chat.temporary_hours')),
+            ]);
+            $this->dispatch($operation);
+        }
+    }
+
     public function dispatch(ChatOperation $operation): void
     {
         if ($operation->status !== 'pending') {
@@ -60,7 +79,7 @@ class ChatOperations
 
                 return;
             }
-            ProcessChatOperation::dispatch($operation->id)->onQueue($operation->kind === 'avatar' ? 'default' : (in_array($operation->kind, ['media', 'send_file'], true) || data_get($operation->payload, 'transport') === 'asset' ? 'media' : 'automations'))->afterCommit();
+            ProcessChatOperation::dispatch($operation->id)->onQueue(in_array($operation->kind, ['send', 'send_file', 'transport', 'reconcile'], true) ? 'outbound' : ($operation->kind === 'avatar' ? 'default' : (in_array($operation->kind, ['media', 'send_file'], true) || data_get($operation->payload, 'transport') === 'asset' ? 'media' : 'automations')))->afterCommit();
             $operation->update(['dispatched_at' => now()]);
         } catch (\Throwable) {
             Log::warning('Chat operation dispatch deferred.', ['operation_id' => $operation->id]);

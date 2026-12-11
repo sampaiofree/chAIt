@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import AppNotice from '@/components/AppNotice.vue';
 import AppLoading from '@/components/AppLoading.vue';
-import { cacheGet, cachePut, clearChatCache } from '@/lib/chatCache';
+import {
+    cacheGet,
+    cachePut,
+    clearChatCache,
+    forgetChatCache,
+} from '@/lib/chatCache';
 import {
     mergeChatMessages,
     nextMessageStatus,
@@ -164,16 +169,26 @@ async function checkChatAccess() {
     accessChecking.value = true;
     try {
         const draftIds = new Set<number>();
+        if (selected.value) draftIds.add(selected.value.id);
+        for (const thread of threads.value) draftIds.add(thread.id);
         const prefix = `chait-draft:${me.value.id}:${checkedWorkspace}:`;
         try {
             for (let i = 0; i < sessionStorage.length; i++) {
                 const key = sessionStorage.key(i);
-                if (key?.startsWith(prefix)) draftIds.add(Number(key.slice(prefix.length)));
+                if (key?.startsWith(prefix))
+                    draftIds.add(Number(key.slice(prefix.length)));
             }
-        } catch { /* Storage unavailable. */ }
-        for (const key of memoryDrafts.keys()) if (key.startsWith(prefix)) draftIds.add(Number(key.slice(prefix.length)));
+        } catch {
+            /* Storage unavailable. */
+        }
+        for (const key of memoryDrafts.keys())
+            if (key.startsWith(prefix))
+                draftIds.add(Number(key.slice(prefix.length)));
         const query = new URLSearchParams();
-        for (const id of [...draftIds].filter(Number.isSafeInteger).slice(0, 200)) query.append('draft_ids[]', String(id));
+        for (const id of [...draftIds]
+            .filter(Number.isSafeInteger)
+            .slice(0, 200))
+            query.append('draft_ids[]', String(id));
         const response = await fetch(
             `/workspaces/${checkedWorkspace}/chat-access${query.size ? `?${query}` : ''}`,
             { headers: { Accept: 'application/json' } },
@@ -184,8 +199,13 @@ async function checkChatAccess() {
             checkedWorkspace !== workspace.value.id
         )
             return;
-        for (const id of result.revoked_draft_ids || []) forgetConversation(Number(id));
-        if (result.permissions_signature && result.permissions_signature !== page.props.chatPermissionsSignature) {
+        if (result.revoked_draft_ids?.length) void clearChatCache();
+        for (const id of result.revoked_draft_ids || [])
+            forgetConversation(Number(id));
+        if (
+            result.permissions_signature &&
+            result.permissions_signature !== page.props.chatPermissionsSignature
+        ) {
             invalidateChatAccess();
             return;
         }
@@ -218,7 +238,13 @@ async function checkChatAccess() {
 const selected = ref<Thread | null>(null);
 const navigationKey = `chait-navigation:${me.value.id}:${workspace.value.id}`;
 let restoredNavigation: any = {};
-try { restoredNavigation = JSON.parse(sessionStorage.getItem(navigationKey) || '{}'); } catch { /* Empty navigation state. */ }
+try {
+    restoredNavigation = JSON.parse(
+        sessionStorage.getItem(navigationKey) || '{}',
+    );
+} catch {
+    /* Empty navigation state. */
+}
 const isMobileEntry = window.matchMedia('(max-width: 1023px)').matches;
 const initialThreadId = Number(
     new URLSearchParams(page.url.split('?')[1] || '').get('thread_id') ||
@@ -245,7 +271,7 @@ const workspaceTags = computed(
         }[],
 );
 const historyLimited = ref(false);
-const historyNextOffset = ref<number | null>(null);
+const historyNextCursor = ref<string | null>(null);
 const loadingOlder = ref(false);
 const messagesElement = ref<HTMLElement | null>(null);
 const isAtLatest = ref(true);
@@ -292,15 +318,23 @@ function clearFilters() {
 const draft = ref('');
 const memoryDrafts = new Map<string, string>();
 const draftStorageUnavailable = ref(false);
-const draftKey = (id: number) => `chait-draft:${me.value.id}:${workspace.value.id}:${id}`;
-watch(draft, (value) => {
-    if (!selected.value) return;
-    memoryDrafts.set(draftKey(selected.value.id), value);
-    try {
-        if (value) sessionStorage.setItem(draftKey(selected.value.id), value);
-        else sessionStorage.removeItem(draftKey(selected.value.id));
-    } catch { draftStorageUnavailable.value = true; }
-}, { flush: 'sync' });
+const draftKey = (id: number) =>
+    `chait-draft:${me.value.id}:${workspace.value.id}:${id}`;
+watch(
+    draft,
+    (value) => {
+        if (!selected.value) return;
+        memoryDrafts.set(draftKey(selected.value.id), value);
+        try {
+            if (value)
+                sessionStorage.setItem(draftKey(selected.value.id), value);
+            else sessionStorage.removeItem(draftKey(selected.value.id));
+        } catch {
+            draftStorageUnavailable.value = true;
+        }
+    },
+    { flush: 'sync' },
+);
 const noteDraft = ref('');
 const assignUserId = ref('');
 const busy = ref(false);
@@ -397,7 +431,9 @@ function cancelPauseForm() {
 }
 const mobilePane = ref<'list' | 'chat' | 'profile'>('list');
 
-const profileCollapsed = ref(restoredNavigation.profileCollapsed ?? window.innerWidth < 1200);
+const profileCollapsed = ref(
+    restoredNavigation.profileCollapsed ?? window.innerWidth < 1200,
+);
 const contactAvatars = reactive<Record<number, string | null>>({});
 const avatarLoaded = new Set<number>();
 const avatarRetries = new Set<number>();
@@ -417,6 +453,7 @@ const contactForm = reactive({
 });
 let statusTimer = 0;
 let listTimer = 0;
+let historyWindowShifted = false;
 let renderedThreadId: number | null = null;
 let historyGeneration = 0;
 let lastReadAttempt: string | null = null;
@@ -433,7 +470,7 @@ async function api(path: string, init: RequestInit = {}) {
         headers.set('Content-Type', 'application/json');
     if (
         realtimeEnabled &&
-        /\/(messages|send|avatar|media|read)(\/|\?|$)/.test(path) &&
+        /\/(send|avatar|media|read)(\/|\?|$)/.test(path) &&
         realtime &&
         !realtimeConnected.value &&
         !(await realtime.ready)
@@ -556,7 +593,12 @@ async function loadThreads(append = false) {
         );
         threadsReady.value = true;
         nextCursor.value = result.next_cursor;
-        if (!append && selected.value && !threads.value.some((item) => item.id === selected.value?.id) && result.selected_thread?.id !== selected.value.id) {
+        if (
+            !append &&
+            selected.value &&
+            !threads.value.some((item) => item.id === selected.value?.id) &&
+            result.selected_thread?.id !== selected.value.id
+        ) {
             historyGeneration++;
             forgetConversation(selected.value.id);
             void clearChatCache();
@@ -589,7 +631,8 @@ async function loadThreads(append = false) {
         }
     }
 }
-async function loadHistory() {
+async function loadHistory(sync = false) {
+    if (historyWindowShifted && !sync) return;
     if (!selected.value) return;
     const generation = ++historyGeneration;
     const target = selected.value;
@@ -603,7 +646,7 @@ async function loadHistory() {
     }
     const key = cacheKey(`history:${target.id}`);
     let completed = false;
-    void cacheGet<{ data: Message[]; next_offset: number | null }>(key).then(
+    void cacheGet<{ data: Message[]; next_cursor: string | null }>(key).then(
         async (cached) => {
             if (
                 !cached ||
@@ -615,7 +658,7 @@ async function loadHistory() {
                 return;
             messages.value = mergeChatMessages(cached.data, messages.value);
             renderedThreadId = target.id;
-            historyNextOffset.value = cached.next_offset;
+            historyNextCursor.value = cached.next_cursor;
             historyLoading.value = false;
             await nextTick();
             if (
@@ -627,7 +670,7 @@ async function loadHistory() {
     );
     try {
         const history = await api(
-            `${root()}/conversations/${target.id}/messages`,
+            `${root()}/conversations/${target.id}/messages${sync ? '?sync=1' : ''}`,
         );
         if (
             workspace.value.id !== workspaceId ||
@@ -642,7 +685,7 @@ async function loadHistory() {
                     ({ media_url, object_url, media_loading, ...message }) =>
                         message,
                 ),
-            next_offset: history.next_offset ?? null,
+            next_cursor: history.next_cursor ?? null,
         });
         const pendingForThread = pendingMedia.value.filter(
             (message: any) =>
@@ -691,7 +734,11 @@ async function loadHistory() {
             message.media_loading = loadingMedia.has(
                 message.media_endpoint || '',
             );
-            if (['queued', 'pending'].includes(message.status || '')) {
+            if (
+                ['queued', 'pending', 'confirmation_pending'].includes(
+                    message.status || '',
+                )
+            ) {
                 message.sending_status = 'confirmation_pending';
                 const pending = pendingForThread.find(
                     (item) =>
@@ -718,7 +765,12 @@ async function loadHistory() {
                     item.track_id === pending.track_id ||
                     item.id === pending.id,
             );
-            if (match && !['queued', 'pending'].includes(match.status || ''))
+            if (
+                match &&
+                !['queued', 'pending', 'confirmation_pending'].includes(
+                    match.status || '',
+                )
+            )
                 releasePending(pending.track_id!);
         }
         if (
@@ -764,33 +816,29 @@ async function loadHistory() {
             hasNewMessages.value = true;
         renderedThreadId = target.id;
         historyLimited.value = !!history.history_limited;
-        historyNextOffset.value = history.next_offset ?? null;
+        if (initial) historyNextCursor.value = history.next_cursor ?? null;
         await nextTick();
-        await Promise.all(
-            messages.value
-                .filter(
-                    (message) =>
-                        isImage(message) &&
-                        !message.media_unavailable &&
-                        !message.media_url &&
-                        message.media_endpoint,
-                )
-                .map((message) => renewMedia(message, false)),
-        );
+        for (const message of messages.value.filter(
+            (item) =>
+                isImage(item) &&
+                !item.media_unavailable &&
+                !item.media_url &&
+                item.media_endpoint,
+        )) {
+            void renewMedia(message, false);
+        }
         if (initial) restoreHistoryPosition();
         else if (shouldFollow) scrollToLatest();
         else updateLatestPosition();
     } catch (error: any) {
         if ([401, 403, 404].includes(error?.status)) {
             completed = true;
-            try { sessionStorage.removeItem(draftKey(target.id)); } catch { /* Storage unavailable. */ }
-            memoryDrafts.delete(draftKey(target.id));
+            historyLoading.value = false;
+            forgetConversation(target.id);
             void clearChatCache();
-            if (selected.value?.id === target.id) {
-                messages.value = [];
-                renderedThreadId = null;
-            }
+            return;
         }
+
         if (
             selected.value?.id === target.id &&
             workspace.value.id === workspaceId &&
@@ -802,7 +850,7 @@ async function loadHistory() {
                 );
             historyError.value = true;
             historyLimited.value = false;
-            if (renderedThreadId !== target.id) historyNextOffset.value = null;
+            if (renderedThreadId !== target.id) historyNextCursor.value = null;
             historyReadVersion.value = null;
         }
     }
@@ -816,27 +864,33 @@ async function loadHistory() {
 async function loadOlderMessages() {
     if (
         !selected.value ||
-        historyNextOffset.value === null ||
+        historyNextCursor.value === null ||
         loadingOlder.value
     )
         return;
     const targetId = selected.value.id;
     const workspaceId = workspace.value.id;
-    const offset = historyNextOffset.value;
+    const cursor = historyNextCursor.value;
     const element = messagesElement.value;
     const previousHeight = element?.scrollHeight ?? 0;
     loadingOlder.value = true;
     try {
         const history = await api(
-            `${root()}/conversations/${targetId}/messages?offset=${offset}`,
+            `${root()}/conversations/${targetId}/messages?cursor=${encodeURIComponent(cursor)}`,
         );
         if (
             selected.value?.id !== targetId ||
             workspace.value.id !== workspaceId
         )
             return;
-        messages.value = mergeChatMessages(messages.value, history.data || []);
-        historyNextOffset.value = history.next_offset ?? null;
+        const combined = mergeChatMessages(messages.value, history.data || []);
+        if (combined.length > 1000) {
+            historyWindowShifted = true;
+            isAtLatest.value = false;
+            hasNewMessages.value = true;
+        }
+        messages.value = combined.slice(0, 1000);
+        historyNextCursor.value = history.next_cursor ?? null;
         await nextTick();
         if (element) element.scrollTop += element.scrollHeight - previousHeight;
     } catch {
@@ -849,25 +903,49 @@ function restoreHistoryPosition() {
     const element = messagesElement.value;
     if (!element || !selected.value) return;
     try {
-        const top = sessionStorage.getItem(`${navigationKey}:scroll:${selected.value.id}`);
-        if (top !== null) { element.scrollTop = Number(top); updateLatestPosition(); return; }
-    } catch { /* Use the latest messages when storage is unavailable. */ }
+        const top = sessionStorage.getItem(
+            `${navigationKey}:scroll:${selected.value.id}`,
+        );
+        if (top !== null) {
+            element.scrollTop = Number(top);
+            updateLatestPosition();
+            return;
+        }
+    } catch {
+        /* Use the latest messages when storage is unavailable. */
+    }
     scrollToLatest();
 }
 function updateLatestPosition() {
     const element = messagesElement.value;
     if (!element) return;
     isAtLatest.value =
+        !historyWindowShifted &&
         element.scrollHeight - element.scrollTop - element.clientHeight <= 48;
     try {
-        if (selected.value) sessionStorage.setItem(`${navigationKey}:scroll:${selected.value.id}`, String(element.scrollTop));
-    } catch { /* Scroll restoration is best effort. */ }
+        if (selected.value)
+            sessionStorage.setItem(
+                `${navigationKey}:scroll:${selected.value.id}`,
+                String(element.scrollTop),
+            );
+    } catch {
+        /* Scroll restoration is best effort. */
+    }
     if (isAtLatest.value) {
         hasNewMessages.value = false;
         markVisibleConversationRead();
     }
 }
 function scrollToLatest() {
+    if (historyWindowShifted) {
+        historyWindowShifted = false;
+        messages.value = [];
+        renderedThreadId = null;
+        void loadHistory(false)
+            .then(() => nextTick())
+            .then(scrollToLatest);
+        return;
+    }
     const element = messagesElement.value;
     if (!element) return;
     element.scrollTop = element.scrollHeight;
@@ -920,9 +998,7 @@ async function markVisibleConversationRead() {
 }
 async function refreshConnection() {
     try {
-        const result = await api(
-            `${root()}/uazapi/${realtimeEnabled ? 'connection' : 'status'}`,
-        );
+        const result = await api(`${root()}/uazapi/connection`);
         connection.value = result.data;
     } catch {
         /* keep the last known provider status */
@@ -999,10 +1075,17 @@ async function sendMessage(event?: Event) {
             }),
         });
         if (workspace.value.id !== workspaceId) return;
-        if (selected.value?.id === threadId && draft.value === text) draft.value = '';
+        if (selected.value?.id === threadId && draft.value === text)
+            draft.value = '';
         else {
-            try { if (sessionStorage.getItem(draftKey(threadId)) === text) sessionStorage.removeItem(draftKey(threadId)); } catch { /* Storage unavailable. */ }
-            if (memoryDrafts.get(draftKey(threadId)) === text) memoryDrafts.delete(draftKey(threadId));
+            try {
+                if (sessionStorage.getItem(draftKey(threadId)) === text)
+                    sessionStorage.removeItem(draftKey(threadId));
+            } catch {
+                /* Storage unavailable. */
+            }
+            if (memoryDrafts.get(draftKey(threadId)) === text)
+                memoryDrafts.delete(draftKey(threadId));
         }
         if (realtimeEnabled) {
             optimistic.sending_status =
@@ -1252,11 +1335,30 @@ function previewText(thread: Thread) {
     );
 }
 function forgetConversation(id: number) {
-    try { sessionStorage.removeItem(draftKey(id)); } catch { /* Storage unavailable. */ }
+    forgetChatCache(cacheKey(`history:${id}`));
+    try {
+        sessionStorage.removeItem(draftKey(id));
+    } catch {
+        /* Storage unavailable. */
+    }
     memoryDrafts.delete(draftKey(id));
     liveMessages.delete(id);
+    pendingMedia.value
+        .filter((message) => message.thread_id === id)
+        .forEach(revokeObjectUrl);
+    pendingMedia.value = pendingMedia.value.filter(
+        (message) => message.thread_id !== id,
+    );
+    for (const key of mediaCache.keys()) {
+        if (key.includes(`/conversations/${id}/media/`)) {
+            mediaCache.delete(key);
+            renewedMedia.delete(key);
+        }
+    }
     threads.value = threads.value.filter((thread) => thread.id !== id);
     if (selected.value?.id === id) {
+        historyGeneration++;
+        liveStatuses.clear();
         draft.value = '';
         selected.value = null;
         messages.value = [];
@@ -1291,11 +1393,6 @@ function receiveChat(event: ChatUpdate) {
         return;
     }
     if (event.type === 'connection.changed') {
-        if (event.data.status && event.data.status !== 'connected') {
-            chatAllowed.value = false;
-            chatAccessStatus.value = 'disconnected';
-        }
-        void checkChatAccess();
         const wasConnected = connection.value?.status === 'connected';
         connection.value = { ...connection.value, ...event.data };
         if (!wasConnected && connection.value?.status === 'connected')
@@ -1361,7 +1458,7 @@ function receiveChat(event: ChatUpdate) {
         event.thread_id
     ) {
         const key = cacheKey(`history:${event.thread_id}`);
-        void cacheGet<{ data: Message[]; next_offset: number | null }>(
+        void cacheGet<{ data: Message[]; next_cursor: string | null }>(
             key,
         ).then((cached) => {
             if (cached)
@@ -1385,31 +1482,34 @@ function receiveChat(event: ChatUpdate) {
         const message = event.data as Message;
         const buffer = liveMessages.get(event.thread_id!) || [];
         const same = (item: Message) => sameChatMessage(item, message);
-        liveMessages.set(event.thread_id!, [
-            ...buffer.filter((item) => !same(item)),
-            message,
-        ]);
+        liveMessages.set(
+            event.thread_id!,
+            [...buffer.filter((item) => !same(item)), message].slice(-100),
+        );
         const existing = messages.value.find(same);
         if (existing) {
             const localUrl = existing.media_url;
-            Object.assign(existing, message);
-            if (!['pending', 'queued'].includes(message.status || ''))
+            const status = nextMessageStatus(existing.status, message.status);
+            Object.assign(existing, message, { status });
+            if (
+                !['pending', 'queued', 'confirmation_pending'].includes(
+                    message.status || '',
+                )
+            )
                 existing.sending_status =
                     message.status === 'failed' ? 'failed' : 'sent';
             existing.media_url ||= localUrl;
-        } else messages.value.push(message);
-        const persisted = messages.value
-            .filter((item) => !item.object_url && !item.sending_status)
-            .slice(-100)
-            .map(({ media_url, object_url, media_loading, ...item }) => item);
-        void cachePut(cacheKey(`history:${event.thread_id}`), {
-            data: persisted,
-            next_offset: historyNextOffset.value,
-        });
+        } else
+            messages.value = mergeChatMessages(messages.value, [message]).slice(
+                historyWindowShifted ? 0 : -1000,
+                historyWindowShifted ? 1000 : undefined,
+            );
         if (message.track_id && (!existing?.object_url || message.media_url))
             releasePending(message.track_id);
-        if (isAtLatest.value) void nextTick().then(scrollToLatest);
-        else if (!message.from_me) hasNewMessages.value = true;
+        if (isAtLatest.value) {
+            messages.value = messages.value.slice(-1000);
+            void nextTick().then(scrollToLatest);
+        } else if (!message.from_me) hasNewMessages.value = true;
         return;
     }
     if (
@@ -1426,6 +1526,8 @@ function receiveChat(event: ChatUpdate) {
                 '';
             const status = nextMessageStatus(previous, event.data.status)!;
             liveStatuses.set(id, status);
+            if (liveStatuses.size > 500)
+                liveStatuses.delete(liveStatuses.keys().next().value!);
             for (const message of messages.value)
                 if (message.id === id || message.whatsapp_id === id)
                     message.status = status;
@@ -1439,18 +1541,41 @@ async function loadMoreChats() {
 }
 function onListScroll(event: Event) {
     const element = event.target as HTMLElement;
-    try { sessionStorage.setItem(`${navigationKey}:list-scroll`, String(element.scrollTop)); } catch { /* Storage unavailable. */ }
+    try {
+        sessionStorage.setItem(
+            `${navigationKey}:list-scroll`,
+            String(element.scrollTop),
+        );
+    } catch {
+        /* Storage unavailable. */
+    }
     if (element.scrollHeight - element.scrollTop - element.clientHeight < 120)
         void loadMoreChats();
 }
 function choose(thread: Thread, openMobile = true) {
+    historyWindowShifted = false;
     renderedThreadId = null;
     pendingThreadId.value = null;
     selected.value = thread;
-    try { sessionStorage.setItem(`chait-draft-contact:${me.value.id}:${workspace.value.id}:${thread.id}`, String(thread.contact.id)); } catch { /* Storage unavailable. */ }
-    try { draft.value = sessionStorage.getItem(draftKey(thread.id)) || memoryDrafts.get(draftKey(thread.id)) || ''; }
-    catch { draft.value = memoryDrafts.get(draftKey(thread.id)) || ''; }
-    historyNextOffset.value = null;
+    try {
+        sessionStorage.setItem(
+            `chait-draft-contact:${me.value.id}:${workspace.value.id}:${thread.id}`,
+            String(thread.contact.id),
+        );
+    } catch {
+        /* Storage unavailable. */
+    }
+    try {
+        draft.value =
+            sessionStorage.getItem(draftKey(thread.id)) ||
+            memoryDrafts.get(draftKey(thread.id)) ||
+            '';
+    } catch {
+        draft.value = memoryDrafts.get(draftKey(thread.id)) || '';
+    }
+    historyNextCursor.value = null;
+    liveMessages.clear();
+    liveStatuses.clear();
     messages.value = pendingMedia.value.filter(
         (message) => message.thread_id === thread.id,
     );
@@ -1460,7 +1585,7 @@ function choose(thread: Thread, openMobile = true) {
     hasNewMessages.value = false;
     historyReadVersion.value = null;
     lastReadAttempt = null;
-    loadHistory();
+    void loadHistory(true);
     loadAvatar(thread);
 }
 async function loadAvatar(thread: Thread, refresh = false) {
@@ -1491,7 +1616,7 @@ function avatarError(thread: Thread) {
     loadAvatar(thread, true);
 }
 function messageAvatar(thread: Thread) {
-    return Object.prototype.hasOwnProperty.call(contactAvatars, thread.id)
+    return thread.id in contactAvatars
         ? contactAvatars[thread.id]
         : (thread.contact.avatar_url ?? null);
 }
@@ -1508,7 +1633,21 @@ function releasePending(trackId: string) {
         (item) => item.track_id !== trackId,
     );
 }
+function rememberMedia(
+    key: string,
+    value: { url: string | null; unavailable: boolean },
+) {
+    mediaCache.delete(key);
+    mediaCache.set(key, value);
+    if (mediaCache.size > 500)
+        mediaCache.delete(mediaCache.keys().next().value!);
+}
 async function renewMedia(message: Message, renewal = true) {
+    const requestedThreadId = selected.value?.id;
+    const requestedWorkspaceId = workspace.value.id;
+    const stillVisible = () =>
+        selected.value?.id === requestedThreadId &&
+        workspace.value.id === requestedWorkspaceId;
     const key = message.media_endpoint;
     if (!key) {
         if (renewal) {
@@ -1521,20 +1660,24 @@ async function renewMedia(message: Message, renewal = true) {
     if (renewal && renewedMedia.has(key)) {
         message.media_unavailable = true;
         message.media_url = null;
-        mediaCache.set(key, { url: null, unavailable: true });
+        rememberMedia(key, { url: null, unavailable: true });
         return;
     }
     if (renewal) renewedMedia.add(key);
+    if (renewedMedia.size > 500)
+        renewedMedia.delete(renewedMedia.values().next().value!);
     loadingMedia.add(key);
     message.media_loading = true;
     try {
         const result = await api(key);
-        mediaCache.set(key, {
+        if (!stillVisible()) return;
+        rememberMedia(key, {
             url: result.data.url || null,
             unavailable: !result.data.url,
         });
     } catch {
-        mediaCache.set(key, { url: null, unavailable: true });
+        if (stillVisible())
+            rememberMedia(key, { url: null, unavailable: true });
     } finally {
         loadingMedia.delete(key);
         // Polling may have replaced the object while the download was running.
@@ -1615,16 +1758,15 @@ function time(value?: string | null) {
         : '';
 }
 function messageDate(value?: string | null) {
-    return formatMessageDate(
-        value,
-        displayNow.value,
-        workspace.value.timezone || 'UTC',
-    );
+    return formatMessageDate(value, displayNow.value);
 }
 function statusBadge(thread: Thread) {
-    if (thread.status === 'completed') return { label: 'Finalizado', className: 'bot-active' };
-    if (thread.status === 'in_progress') return { label: 'Em atendimento', className: 'humanized' };
-    if (thread.status === 'open') return { label: 'Aguardando responsável', className: 'bot-paused' };
+    if (thread.status === 'completed')
+        return { label: 'Finalizado', className: 'bot-active' };
+    if (thread.status === 'in_progress')
+        return { label: 'Em atendimento', className: 'humanized' };
+    if (thread.status === 'open')
+        return { label: 'Aguardando responsável', className: 'bot-paused' };
     const automation = thread.automation;
     if (
         connection.value?.status !== 'connected' ||
@@ -1646,7 +1788,8 @@ function statusBadge(thread: Thread) {
 }
 const canCompose = computed(
     () =>
-        !!page.props.canActOnChat && !!selected.value &&
+        !!page.props.canActOnChat &&
+        !!selected.value &&
         (!selected.value.assigned_to ||
             selected.value.assigned_to.id === me.value?.id),
 );
@@ -1779,10 +1922,11 @@ watch(
         visibleAvatars.clear();
         pendingMedia.value.forEach(revokeObjectUrl);
         pendingMedia.value = [];
+        void clearChatCache();
         messages.value = [];
         selected.value = null;
         pendingThreadId.value = null;
-        historyNextOffset.value = null;
+        historyNextCursor.value = null;
         chatAllowed.value = false;
         chatAccessStatus.value = 'checking';
         void checkChatAccess();
@@ -1867,8 +2011,18 @@ watch(threadsReady, async (ready) => {
     const list = document.querySelector<HTMLElement>('.thread-list');
     if (!list) return;
     let top = 0;
-    try { top = Number(sessionStorage.getItem(`${navigationKey}:list-scroll`) || 0); } catch { /* Storage unavailable. */ }
-    while (list.scrollHeight < top + list.clientHeight && nextCursor.value && !threadsError.value) {
+    try {
+        top = Number(
+            sessionStorage.getItem(`${navigationKey}:list-scroll`) || 0,
+        );
+    } catch {
+        /* Storage unavailable. */
+    }
+    while (
+        list.scrollHeight < top + list.clientHeight &&
+        nextCursor.value &&
+        !threadsError.value
+    ) {
         const cursor = nextCursor.value;
         await loadThreads(true);
         await nextTick();
@@ -1876,11 +2030,24 @@ watch(threadsReady, async (ready) => {
     }
     list.scrollTop = top;
 });
+let lastActivity = 0;
+function recordActivity() {
+    if (document.hidden || Date.now() - lastActivity < 60000) return;
+    lastActivity = Date.now();
+    void fetch(`${root()}/activity`, {
+        method: 'POST',
+        headers: { 'X-CSRF-TOKEN': csrf(), Accept: 'application/json' },
+    });
+}
 onMounted(async () => {
     if (restoredNavigation.profileCollapsed === undefined) {
         const shell = document.querySelector('.chat-shell');
-        profileCollapsed.value = window.innerWidth < 1024 || (shell?.clientWidth ?? window.innerWidth - 240) < 930;
+        profileCollapsed.value =
+            window.innerWidth < 1024 ||
+            (shell?.clientWidth ?? window.innerWidth - 240) < 930;
     }
+    document.addEventListener('pointerdown', recordActivity, { passive: true });
+    document.addEventListener('keydown', recordActivity);
     dateLabelTimer = window.setInterval(refreshDateLabels, 60000);
     document.addEventListener('visibilitychange', refreshDateLabels);
     if (realtimeEnabled) {
@@ -1899,21 +2066,44 @@ onMounted(async () => {
         );
     }
     await checkChatAccess();
-    accessTimer = setInterval(() => void checkChatAccess(), 15000);
+    accessTimer = setInterval(() => void checkChatAccess(), 60000);
     await refreshConnection();
     if (!realtimeEnabled) {
-        statusTimer = window.setInterval(refreshConnection, 15000);
+        statusTimer = window.setInterval(refreshConnection, 60000);
         listTimer = window.setInterval(() => void loadThreads(), 30000);
     }
 });
-watch([search, assignment, statusFilter, appliedTagIds, profileCollapsed, () => selected.value?.id], () => {
-    try { sessionStorage.setItem(navigationKey, JSON.stringify({
-        threadId: selected.value?.id, assignment: assignment.value,
-        status: statusFilter.value, search: search.value, tags: appliedTagIds.value,
-        profileCollapsed: profileCollapsed.value,
-    })); } catch { /* Navigation remains usable without storage. */ }
-}, { deep: true, flush: 'sync' });
+watch(
+    [
+        search,
+        assignment,
+        statusFilter,
+        appliedTagIds,
+        profileCollapsed,
+        () => selected.value?.id,
+    ],
+    () => {
+        try {
+            sessionStorage.setItem(
+                navigationKey,
+                JSON.stringify({
+                    threadId: selected.value?.id,
+                    assignment: assignment.value,
+                    status: statusFilter.value,
+                    search: search.value,
+                    tags: appliedTagIds.value,
+                    profileCollapsed: profileCollapsed.value,
+                }),
+            );
+        } catch {
+            /* Navigation remains usable without storage. */
+        }
+    },
+    { deep: true, flush: 'sync' },
+);
 onUnmounted(() => {
+    document.removeEventListener('pointerdown', recordActivity);
+    document.removeEventListener('keydown', recordActivity);
     clearInterval(accessTimer);
     mobileChatDetail.value = false;
     clearTimeout(realtimeInitialTimer);
@@ -1995,7 +2185,10 @@ onUnmounted(() => {
         </div>
     </section>
     <div v-if="chatAllowed" class="connected-chat">
-        <AppNotice v-if="draftStorageUnavailable" variant="warning">O navegador não permitiu guardar o rascunho. Ele será mantido apenas durante esta navegação.</AppNotice>
+        <AppNotice v-if="draftStorageUnavailable" variant="warning"
+            >O navegador não permitiu guardar o rascunho. Ele será mantido
+            apenas durante esta navegação.</AppNotice
+        >
         <AppNotice v-if="realtimeWarning" variant="warning">
             As atualizações em tempo real serão retomadas automaticamente.
             Enquanto isso, as conversas podem estar desatualizadas.
@@ -2014,14 +2207,23 @@ onUnmounted(() => {
                     <h1 class="conversations-title">Conversas</h1>
                     <p>Atendimentos e conversas com seus clientes.</p>
                 </div>
-                <div class="assignment-segments" role="group" aria-label="Atribuição das conversas">
+                <div
+                    class="assignment-segments"
+                    role="group"
+                    aria-label="Atribuição das conversas"
+                >
                     <button
                         v-for="option in assignmentOptions"
                         :key="option.value"
                         type="button"
                         :aria-pressed="assignment === option.value"
                         @click="assignment = option.value"
-                    >{{ option.title }} <span v-if="assignmentCounts">{{ assignmentCounts[option.value] }}</span></button>
+                    >
+                        {{ option.title }}
+                        <span v-if="assignmentCounts">{{
+                            assignmentCounts[option.value]
+                        }}</span>
+                    </button>
                 </div>
                 <div class="search-row">
                     <label class="search"
@@ -2073,8 +2275,13 @@ onUnmounted(() => {
                                 v-if="messageAvatar(thread)"
                                 :src="messageAvatar(thread)!"
                                 alt=""
-                                @error="avatarError(thread)" />
-                            <span class="thread-channel" aria-label="WhatsApp" role="img">
+                                @error="avatarError(thread)"
+                            />
+                            <span
+                                class="thread-channel"
+                                aria-label="WhatsApp"
+                                role="img"
+                            >
                                 <Phone :size="10" aria-hidden="true" />
                             </span>
                         </span>
@@ -2093,16 +2300,20 @@ onUnmounted(() => {
                                         v-if="thread.unread_count > 0"
                                         class="unread-dot"
                                         :aria-label="`${thread.unread_count} mensagens não lidas`"
-                                    >{{ thread.unread_count > 99 ? '99+' : thread.unread_count }}</span></span></span
+                                        >{{
+                                            thread.unread_count > 99
+                                                ? '99+'
+                                                : thread.unread_count
+                                        }}</span
+                                    ></span
+                                ></span
                             ><small
                                 v-if="thread.last_message_type"
                                 class="message-preview"
                                 >{{ previewText(thread) }}</small
                             >
                             <span class="thread-bottom"
-                                ><small>{{
-                                    ''
-                                }}</small
+                                ><small>{{ '' }}</small
                                 ><em
                                     v-if="statusBadge(thread)"
                                     :class="statusBadge(thread)?.className"
@@ -2197,14 +2408,14 @@ onUnmounted(() => {
                             </button>
                         </div>
                     </header>
-                    <p class="retention">Histórico dos útimos 7 dias.</p>
+                    <p class="retention">Histórico salvo nesta conversa.</p>
                     <div
                         ref="messagesElement"
                         class="messages"
                         @scroll.passive="updateLatestPosition"
                     >
                         <AppButton
-                            v-if="historyNextOffset !== null"
+                            v-if="historyNextCursor !== null"
                             type="button"
                             variant="secondary"
                             :disabled="loadingOlder"
@@ -2221,14 +2432,13 @@ onUnmounted(() => {
                         />
                         <AppNotice v-else-if="historyError" variant="error">
                             Não foi possível carregar as mensagens.
-                            <button type="button" @click="loadHistory()">
+                            <button type="button" @click="loadHistory(false)">
                                 Tentar novamente
                             </button>
                         </AppNotice>
                         <AppNotice v-else-if="historyLimited" variant="warning">
-                            A UAZAPI não disponibilizou este histórico.
-                            Mensagens antigas podem ter expirado ou não terem
-                            sido sincronizadas pelo aparelho.
+                            Não foi possível carregar as mensagens anteriores.
+                            Tente novamente.
                         </AppNotice>
                         <p v-else-if="!messages.length" class="no-messages">
                             As mensagens desta conversa aparecerão aqui.
@@ -2269,7 +2479,7 @@ onUnmounted(() => {
                                         @error="renewMedia(message)"
                                     />
                                     <p v-else-if="message.media_unavailable">
-                                        Áudio indisponível
+                                        Arquivo indisponível.
                                     </p>
                                     <AppButton
                                         v-else-if="message.media_endpoint"
@@ -2306,7 +2516,33 @@ onUnmounted(() => {
                                         message.media_unavailable
                                     "
                                 >
-                                    Imagem indisponível
+                                    Arquivo indisponível.
+                                </p>
+                                <AppButton
+                                    v-else-if="
+                                        message.media_endpoint &&
+                                        !message.media_url &&
+                                        ![
+                                            'text',
+                                            'conversation',
+                                            'extendedtextmessage',
+                                            'extended_text_message',
+                                            'menu',
+                                        ].includes(message.type) &&
+                                        !message.media_unavailable
+                                    "
+                                    type="button"
+                                    variant="secondary"
+                                    :disabled="message.media_loading"
+                                    @click="renewMedia(message, false)"
+                                    >{{
+                                        message.media_loading
+                                            ? 'Carregando…'
+                                            : 'Carregar anexo'
+                                    }}</AppButton
+                                >
+                                <p v-else-if="message.media_unavailable">
+                                    Arquivo indisponível.
                                 </p>
                                 <a
                                     v-else-if="message.media_url"
@@ -2354,7 +2590,11 @@ onUnmounted(() => {
                     </div>
                     <div class="composer-area">
                         <p v-if="!canCompose" class="composer-hint">
-                            {{ page.props.canActOnChat ? 'Altere a atribuição no perfil para responder.' : 'Seu acesso permite consultar esta conversa.' }}
+                            {{
+                                page.props.canActOnChat
+                                    ? 'Altere a atribuição no perfil para responder.'
+                                    : 'Seu acesso permite consultar esta conversa.'
+                            }}
                         </p>
                         <p
                             v-else-if="
@@ -2441,7 +2681,9 @@ onUnmounted(() => {
                                     <button
                                         type="button"
                                         class="flow-button"
-                                        :disabled="composerBlocked || startingFlow"
+                                        :disabled="
+                                            composerBlocked || startingFlow
+                                        "
                                         aria-label="Executar fluxo"
                                         title="Executar fluxo"
                                     >
@@ -2455,10 +2697,12 @@ onUnmounted(() => {
                                     class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-sm"
                                 >
                                     <DialogHeader class="pr-10 text-left">
-                                        <DialogTitle>Executar fluxo</DialogTitle>
+                                        <DialogTitle
+                                            >Executar fluxo</DialogTitle
+                                        >
                                         <DialogDescription>
-                                            Escolha o fluxo para este contato.
-                                            A seleção inicia a execução.
+                                            Escolha o fluxo para este contato. A
+                                            seleção inicia a execução.
                                         </DialogDescription>
                                     </DialogHeader>
                                     <AppLoading
@@ -2495,8 +2739,15 @@ onUnmounted(() => {
                                                 <AppButton
                                                     variant="secondary"
                                                     class="h-auto min-h-11 w-full justify-start text-left wrap-anywhere whitespace-normal"
-                                                    :disabled="composerBlocked || startingFlow"
-                                                    @click="startConversationFlow(flow.id)"
+                                                    :disabled="
+                                                        composerBlocked ||
+                                                        startingFlow
+                                                    "
+                                                    @click="
+                                                        startConversationFlow(
+                                                            flow.id,
+                                                        )
+                                                    "
                                                 >
                                                     {{ flow.name }}
                                                 </AppButton>
@@ -2594,7 +2845,8 @@ onUnmounted(() => {
                     </p>
                     <AppButton
                         v-if="
-                            page.props.canActOnChat && !selected.assigned_to &&
+                            page.props.canActOnChat &&
+                            !selected.assigned_to &&
                             (selected.status === 'bot' ||
                                 selected.status === 'completed')
                         "
@@ -2606,8 +2858,9 @@ onUnmounted(() => {
                     >
                     <AppButton
                         v-if="
-                            page.props.canActOnChat && (selected.assigned_to?.id !== me.id ||
-                            selected.status !== 'in_progress')
+                            page.props.canActOnChat &&
+                            (selected.assigned_to?.id !== me.id ||
+                                selected.status !== 'in_progress')
                         "
                         variant="primary"
                         class="full"
@@ -2797,7 +3050,9 @@ onUnmounted(() => {
                     >
                         <AppButton
                             v-if="
-                                page.props.canActOnChat && selected.automation?.can_pause && !pauseFormOpen
+                                page.props.canActOnChat &&
+                                selected.automation?.can_pause &&
+                                !pauseFormOpen
                             "
                             data-pause-trigger
                             data-automation-action
@@ -2810,7 +3065,9 @@ onUnmounted(() => {
                         >
                         <form
                             v-if="
-                                page.props.canActOnChat && pauseFormOpen && selected.automation?.can_pause
+                                page.props.canActOnChat &&
+                                pauseFormOpen &&
+                                selected.automation?.can_pause
                             "
                             class="automation-form"
                             @submit.prevent="changeAutomation('pause')"
@@ -2904,7 +3161,10 @@ onUnmounted(() => {
                             </fieldset>
                         </form>
                         <AppButton
-                            v-if="page.props.canActOnChat && selected.automation?.can_resume"
+                            v-if="
+                                page.props.canActOnChat &&
+                                selected.automation?.can_resume
+                            "
                             data-automation-action
                             type="button"
                             variant="secondary"
@@ -4553,20 +4813,60 @@ onUnmounted(() => {
 </style>
 
 <style scoped>
-.thread-main { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; }
-.thread-top { grid-column: 1 / -1; }
-.thread-bottom { margin: 0; }
-.thread-bottom > small { display: none; }
-.message-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.assignment-segments button span { border-radius: 999px; padding: 1px 5px; background: color-mix(in srgb, currentColor 12%, transparent); }
+.thread-main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px 8px;
+}
+.thread-top {
+    grid-column: 1 / -1;
+}
+.thread-bottom {
+    margin: 0;
+}
+.thread-bottom > small {
+    display: none;
+}
+.message-preview {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.assignment-segments button span {
+    border-radius: 999px;
+    padding: 1px 5px;
+    background: color-mix(in srgb, currentColor 12%, transparent);
+}
 </style>
 
 <style scoped>
-.assignment-segments { display: grid; grid-template-columns: 1fr 1fr 1.35fr; gap: 4px; padding: 4px; margin: 8px 12px; border: 1px solid var(--border); border-radius: 12px; }
-.assignment-segments button { min-height: 44px; border-radius: 9px; font-size: 12px; color: var(--foreground); }
-.assignment-segments button[aria-pressed="true"] { background: var(--primary); color: var(--primary-foreground); }
+.assignment-segments {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1.35fr;
+    gap: 4px;
+    padding: 4px;
+    margin: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+}
+.assignment-segments button {
+    min-height: 44px;
+    border-radius: 9px;
+    font-size: 12px;
+    color: var(--foreground);
+}
+.assignment-segments button[aria-pressed='true'] {
+    background: var(--primary);
+    color: var(--primary-foreground);
+}
 </style>
 
 <style scoped>
-.thread .message-preview { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.thread .message-preview {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
 </style>

@@ -197,14 +197,20 @@ return [
     |
     */
 
-    'defaults' => env('CHAIT_REALTIME_ENABLED', false) ? collect(['inbound' => 3, 'automations' => 3, 'ai' => 2, 'media' => 1, 'default' => 1])->mapWithKeys(fn ($count, $queue) => ['chat-'.$queue => [
+    'defaults' => ['chat-maintenance' => [
+        'connection' => 'redis', 'queue' => ['history', 'connection-checks'], 'balance' => false,
+        'processes' => (int) env('CHAT_LOW_PRIORITY_CONCURRENCY', 2),
+        'maxProcesses' => (int) env('CHAT_LOW_PRIORITY_CONCURRENCY', 2),
+        'minProcesses' => 1, 'maxTime' => 3600, 'maxJobs' => 1000, 'memory' => 128,
+        'tries' => 20, 'timeout' => 90, 'nice' => 10,
+    ]] + (env('CHAIT_REALTIME_ENABLED', false) ? collect(['inbound' => 3, 'outbound' => 3, 'automations' => 3, 'ai' => 2, 'media' => 1, 'default' => 1])->mapWithKeys(fn ($count, $queue) => ['chat-'.$queue => [
         'connection' => 'redis', 'queue' => [$queue], 'balance' => 'auto', 'autoScalingStrategy' => 'time',
         'minProcesses' => 1, 'maxProcesses' => (int) env('CHAT_WORKERS_'.strtoupper($queue), $count),
-        'maxTime' => 3600, 'maxJobs' => 1000, 'memory' => $queue === 'media' ? 256 : 128,
+        'maxTime' => 3600, 'maxJobs' => 1000, 'memory' => in_array($queue, ['media', 'outbound'], true) ? 256 : 128,
         'tries' => 1, 'timeout' => 210, 'nice' => 0,
     ]])->all() : [
-        'supervisor-1' => ['connection' => 'redis', 'queue' => ['inbound', 'automations', 'default'], 'balance' => 'auto', 'autoScalingStrategy' => 'time', 'maxProcesses' => 1, 'maxTime' => 0, 'maxJobs' => 0, 'memory' => 128, 'tries' => 1, 'timeout' => 210, 'nice' => 0],
-    ],
+        'supervisor-1' => ['connection' => 'redis', 'queue' => ['inbound', 'outbound', 'automations', 'ai', 'media', 'default'], 'balance' => 'auto', 'autoScalingStrategy' => 'time', 'maxProcesses' => 1, 'maxTime' => 0, 'maxJobs' => 0, 'memory' => 128, 'tries' => 1, 'timeout' => 210, 'nice' => 0],
+    ]),
     'environments' => env('CHAIT_REALTIME_ENABLED', false) ? ['production' => [], 'local' => [], 'testing' => []] : [
         'production' => ['supervisor-1' => ['maxProcesses' => 10, 'balanceMaxShift' => 1, 'balanceCooldown' => 3]],
         'local' => ['supervisor-1' => ['maxProcesses' => 3]],

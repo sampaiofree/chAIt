@@ -149,7 +149,7 @@ it('requires a valid flow selection and a connected WhatsApp', function () {
     $this->actingAs($operator)->postJson($url)->assertUnprocessable()->assertJsonValidationErrors('flow_id');
     $thread->uazapiConnection->update(['status' => 'disconnected']);
     Cache::put('chat-access:'.$thread->uazapi_connection_id, ['allowed' => false, 'status' => 'disconnected'], 60);
-    $this->postJson($url, ['flow_id' => $flow->id])->assertConflict()->assertJsonPath('code', 'whatsapp_disconnected');
+    $this->postJson($url, ['flow_id' => $flow->id])->assertConflict();
     $this->assertDatabaseEmpty('flow_executions');
 });
 

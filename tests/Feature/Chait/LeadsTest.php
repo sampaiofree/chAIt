@@ -15,6 +15,7 @@ use App\Models\User;
 use App\Models\WorkspaceMembership;
 use App\Services\Chat\ChatOperations;
 use App\Services\Chat\ChatProjection;
+use App\Services\Chat\MessagePersistenceService;
 use App\Services\Contacts\ContactIdentity;
 use App\Services\Contacts\ContactPhoneIdentity;
 use App\Services\Flows\FlowInboundProcessor;
@@ -50,20 +51,21 @@ test('lead routes cannot expose another workspace', function () {
     $this->actingAs($user)->get("/workspaces/{$workspace->id}/leads")->assertForbidden();
 });
 
-test('disconnected chat is blocked at API while leads remain available', function () {
+test('disconnected chat and leads remain locally available', function () {
     $user = User::factory()->create();
     $workspace = $user->fresh()->currentWorkspace;
-    $this->actingAs($user)->getJson("/workspaces/{$workspace->id}/conversations")->assertStatus(409);
-    $this->getJson("/workspaces/{$workspace->id}/chat-access")->assertOk()->assertJsonPath('allowed', false);
+    $this->actingAs($user)->getJson("/workspaces/{$workspace->id}/conversations")->assertOk();
+    $this->getJson("/workspaces/{$workspace->id}/chat-access")->assertOk()->assertJsonPath('allowed', true);
     $this->get("/workspaces/{$workspace->id}/leads")->assertOk();
 });
 
-test('provider failures block access even if last status was connected', function () {
+test('provider failures do not block local chat access', function () {
     $user = User::factory()->create();
     $workspace = $user->fresh()->currentWorkspace;
     UazapiConnection::factory()->create(['workspace_id' => $workspace->id, 'status' => 'connected']);
     Http::fake(fn () => Http::response([], 503));
-    $this->actingAs($user)->getJson("/workspaces/{$workspace->id}/conversations")->assertStatus(503);
+    $this->actingAs($user)->getJson("/workspaces/{$workspace->id}/conversations")->assertOk();
+    Http::assertNothingSent();
 });
 
 test('manual lead creation requires positive verification and preserves submitted fields on failure', function ($payload, $status, $message) {
@@ -290,8 +292,11 @@ test('reset history excludes messages from before deletion', function () {
             ['id' => 'old', 'chatid' => $jid, 'messageTimestamp' => now()->subHour()->valueOf(), 'text' => 'Antigo'],
         ]]),
     ]);
+    foreach ([['id' => 'new', 'messageTimestamp' => now()->valueOf(), 'text' => 'Novo'], ['id' => 'old', 'messageTimestamp' => now()->subHour()->valueOf(), 'text' => 'Antigo']] as $message) {
+        app(MessagePersistenceService::class)->store($thread, $message);
+    }
     $this->actingAs($user)->getJson("/workspaces/{$workspace->id}/conversations/{$thread->id}/messages")
-        ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', 'new')->assertJsonPath('next_offset', null);
+        ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', 'new')->assertJsonPath('next_cursor', null);
 });
 
 test('lead editors can delete but cannot bypass chat visibility to create a conversation', function () {

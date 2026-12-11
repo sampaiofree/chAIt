@@ -5,6 +5,13 @@ import { formatMessageDate } from '../../resources/js/lib/messageDate.ts';
 const timezone = 'America/Sao_Paulo';
 const now = new Date('2026-10-17T15:00:00Z');
 
+test('defaults conversation timestamps to São Paulo time', () => {
+    assert.equal(
+        formatMessageDate('2026-10-17T21:00:00Z', new Date('2026-10-17T22:00:00Z')),
+        '18:00',
+    );
+});
+
 test('shows time today and relative dates through six calendar days', () => {
     assert.equal(
         formatMessageDate('2026-10-17T12:34:00Z', now, timezone),

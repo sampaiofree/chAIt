@@ -1,5 +1,7 @@
 # Integração WhatsApp — UAZAPI
 
+> **Atualização de 10/12/2026:** o [contrato de histórico local](../operacao/historico-local.md) substitui as regras anteriores de histórico exclusivo no provedor, bloqueio por conexão e IndexedDB. As demais responsabilidades deste documento permanecem como referência.
+
 > Revisão documental em 16/10/2026, confrontada com o código; não representa nova homologação operacional.
 
 > **Versão:** 0.6  

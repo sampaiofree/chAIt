@@ -4,7 +4,6 @@ namespace App\Http\Middleware;
 
 use App\Models\Thread;
 use App\Models\Workspace;
-use App\Services\Chat\ChatConnectionAccess;
 use Closure;
 use Illuminate\Http\Request;
 
@@ -27,10 +26,7 @@ class RequireConnectedChat
             } else {
                 abort_unless($member->canAccessChat(), 403);
             }
-            $state = app(ChatConnectionAccess::class)->state($workspace);
-            if (! $state['allowed']) {
-                return response()->json(['code' => 'whatsapp_'.$state['status'], 'message' => 'Conecte o WhatsApp para usar o Chat.'], $state['status'] === 'disconnected' ? 409 : 503);
-            }
+
         }
 
         return $next($request);

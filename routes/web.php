@@ -115,6 +115,11 @@ Route::middleware(['auth', 'verified', RequireConnectedChat::class])->group(func
         Route::get('{user}/editar', [AdminUserController::class, 'edit'])->name('edit');
         Route::patch('{user}', [AdminUserController::class, 'update'])->name('update');
     });
+    Route::post('workspaces/{workspace}/activity', function (Request $request, Workspace $workspace) {
+        abort_unless($request->user()->canAccessWorkspace($workspace), 403);
+
+        return response()->noContent();
+    });
     Route::get('workspaces/{workspace}/chat-access', function (Request $request, Workspace $workspace) {
         $request->user()->unsetRelation('memberships');
         abort_unless($request->user()->canAccessWorkspace($workspace), 403);

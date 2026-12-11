@@ -1,0 +1,26 @@
+{
+    "rows": 10000,
+    "samples": 100,
+    "local_open_controller": {
+        "p50_ms": 4.49,
+        "p95_ms": 5.33,
+        "queries_per_request": 2.01
+    },
+    "local_older_page": {
+        "p50_ms": 3.13,
+        "p95_ms": 3.44,
+        "queries_per_request": 1
+    },
+    "previous_controller_mock_provider": {
+        "p50_ms": 5.92,
+        "p95_ms": 7.56,
+        "queries_per_request": 4
+    },
+    "previous_provider_calls": 100,
+    "concurrent_writers": 4,
+    "concurrent_upserts": 80,
+    "concurrent_message_rows": 1,
+    "redis_cross_process_lock": "passed",
+    "peak_memory_mb": 48.5,
+    "scope": "Local controller\/read benchmark, isolated PostgreSQL schema, fake provider without network latency; not representative production load."
+}

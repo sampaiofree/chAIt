@@ -173,3 +173,5 @@ Ao decidir um ponto, atualizar o registro, o documento responsável, os critéri
 [Serviço de verificação de números](integracoes/verificacao-whatsapp.md): contrato tipado, exemplo de uso e regras do cadastro manual de Leads (17/11/2026).
 
 - [Padrão obrigatório de avisos e ajuda flutuante](interfaces/regras-design-layout.md#avisos-e-ajuda-flutuante--padrão-obrigatório-21112026): componentes, duração, acessibilidade e exemplos para novas adições.
+
+- [Histórico local e conexão WhatsApp](operacao/historico-local.md): persistência, paginação, sincronização limitada, filas, atividade e validação.

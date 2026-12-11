@@ -16,7 +16,7 @@ function calendarDay(date: Date, timezone: string): number {
 export function formatMessageDate(
     value: string | null | undefined,
     now: Date,
-    timezone: string,
+    timezone: string = 'America/Sao_Paulo',
 ): string {
     if (!value) {
         return '';

@@ -2,7 +2,6 @@
 
 namespace App\Jobs\Chat;
 
-use App\Enums\WorkspaceRole;
 use App\Http\Controllers\Workspace\UazapiChatController;
 use App\Models\AiSession;
 use App\Models\ChatOperation;
@@ -14,6 +13,7 @@ use App\Queue\Middleware\WorkspaceCapacity;
 use App\Services\Chat\ChatConnectionAccess;
 use App\Services\Chat\ChatProjection;
 use App\Services\Chat\ChatPublisher;
+use App\Services\Chat\MessagePersistenceService;
 use App\Services\Chat\TransportContext;
 use App\Services\Contacts\ContactReset;
 use App\Services\Flows\FlowExecutionManager;
@@ -54,23 +54,24 @@ class ProcessChatOperation implements ShouldQueue
 
     public function middleware(): array
     {
-        return [new WorkspaceCapacity(in_array($this->queue, ['media', 'default'], true) ? $this->queue : 'automations')];
+        return [new WorkspaceCapacity(in_array($this->queue, ['media', 'default', 'outbound'], true) ? $this->queue : 'automations')];
     }
 
     public function handle(UazapiClient $client, ChatPublisher $publisher): void
     {
-        DB::transaction(function () use ($client, $publisher) {
+        $eligible = DB::transaction(function () {
             $operation = ChatOperation::find($this->operationId);
             $thread = $operation ? Thread::find($operation->thread_id) : null;
             if (! $thread) {
-                return;
+                return false;
             }
             app(ContactReset::class)->lock($thread->workspace_id, (string) $thread->external_chat_id);
-            if (! $thread->contact()->lockForUpdate()->first()) {
-                return;
-            }
-            $this->process($client, $publisher);
+
+            return (bool) $thread->contact()->lockForUpdate()->first();
         }, 3);
+        if ($eligible) {
+            $this->process($client, $publisher);
+        }
     }
 
     private function process(UazapiClient $client, ChatPublisher $publisher): void
@@ -87,7 +88,7 @@ class ProcessChatOperation implements ShouldQueue
         $context->direct = true;
         try {
             $operation = ChatOperation::find($this->operationId);
-            if (! $operation || $operation->status !== 'pending') {
+            if (! $operation || ! in_array($operation->status, ['pending', 'confirmation_pending'], true)) {
                 return;
             }
             if ($operation->expires_at->isPast()) {
@@ -96,6 +97,11 @@ class ProcessChatOperation implements ShouldQueue
                 return;
             }
             $thread = Thread::findOrFail($operation->thread_id);
+            if ($operation->kind === 'reconcile' || $operation->status === 'confirmation_pending') {
+                $this->reconcile($operation, $thread, $client, $publisher);
+
+                return;
+            }
             $payload = $operation->payload ?? [];
             if ($operation->flow_execution_id) {
                 $execution = FlowExecution::find($operation->flow_execution_id);
@@ -134,7 +140,7 @@ class ProcessChatOperation implements ShouldQueue
             $user = User::findOrFail($operation->user_id);
             abort_unless($user->membershipFor($thread->workspace)?->canSeeThread($thread), 404);
             $access = app(ChatConnectionAccess::class)->state($thread->workspace);
-            abort_unless($access['allowed'], 409, 'WhatsApp desconectado ou indisponível.');
+            abort_unless($access['send_allowed'], 409, 'WhatsApp desconectado ou indisponível.');
             abort_unless($user->canAccessWorkspace($thread->workspace), 403);
             $request = Request::create('/', in_array($operation->kind, ['send', 'send_file', 'read'], true) ? 'POST' : 'GET', $payload);
             $request->headers->set('Accept', 'application/json');
@@ -187,17 +193,23 @@ class ProcessChatOperation implements ShouldQueue
             $this->settle($operation, $status, $result, $publisher);
         } catch (UazapiDeferredException $error) {
             if ($operation) {
+                if ($operation->status === 'confirmation_pending') {
+                    return;
+                }
                 if ($error->reason === 'read_error' && $operation->read_attempts >= 2) {
                     $this->settle($operation, 'failed', ['message' => 'O provedor não concluiu a consulta.'], $publisher);
 
                     return;
                 }
                 $attempts = $operation->read_attempts + ($error->reason === 'read_error' ? 1 : 0);
-                $operation->update(['status' => 'pending', 'read_attempts' => $attempts]);
+                $operation->update(['status' => $operation->status === 'confirmation_pending' ? 'confirmation_pending' : 'pending', 'read_attempts' => $attempts]);
                 $this->release($error->reason === 'read_error' ? (2 ** $attempts) + random_int(0, 1) : $error->delay);
             }
         } catch (\Throwable $error) {
             if ($operation) {
+                if ($operation->status === 'confirmation_pending') {
+                    return;
+                }
                 $mutating = in_array($operation->kind, ['send', 'send_file', 'transport'], true);
                 $explicit = $error instanceof HttpExceptionInterface || $error instanceof ValidationException || $error instanceof UazapiRejectedException;
                 $this->settle($operation, $mutating && ! $explicit ? 'confirmation_pending' : 'failed', ['message' => 'Não foi possível concluir a operação.'], $publisher);
@@ -207,6 +219,30 @@ class ProcessChatOperation implements ShouldQueue
                 unlink($uploadCopy);
             } $context->direct = false;
             $lock->release();
+        }
+    }
+
+    private function reconcile(ChatOperation $operation, Thread $thread, UazapiClient $client, ChatPublisher $publisher): void
+    {
+        if (! $operation->track_id || $operation->read_attempts >= 5) {
+            return;
+        }
+        $operation->increment('read_attempts');
+        $operation->update(['status' => 'confirmation_pending', 'dispatched_at' => now()]);
+        // This branch only reads. An uncertain send can never enter the send branch again.
+        $response = $client->messages($thread->uazapiConnection, $thread->external_chat_id, trackId: $operation->track_id, restrictToChat: true, interactive: false);
+        $items = $response['messages'] ?? $response['data'] ?? $response['items'] ?? [];
+        foreach ($items as $item) {
+            if (! is_array($item) || ($item['track_id'] ?? $item['trackId'] ?? null) !== $operation->track_id
+                || ($item['chatid'] ?? data_get($item, 'key.remoteJid')) !== $thread->external_chat_id) {
+                continue;
+            }
+            $message = app(MessagePersistenceService::class)->store($thread, [...$item, 'fromMe' => true]);
+            if ($message && ($message->external_message_id || $message->provider_message_id) && in_array($message->lifecycle_status, ['sent', 'delivered', 'read', 'played'], true)) {
+                $this->settle($operation, 'completed', ['data' => ['sent' => true, 'status' => $message->lifecycle_status, 'message' => app(MessagePersistenceService::class)->serialize($message, $thread)]], $publisher);
+
+                return;
+            }
         }
     }
 

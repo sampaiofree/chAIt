@@ -7,20 +7,7 @@ test.skip(
 );
 
 async function clearChatCache(page: Page) {
-    await page.evaluate(async () => {
-        const database = await new Promise<IDBDatabase>((resolve, reject) => {
-            const request = indexedDB.open('chait-chat-cache', 1);
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error);
-        });
-        await new Promise<void>((resolve, reject) => {
-            const transaction = database.transaction('entries', 'readwrite');
-            transaction.objectStore('entries').clear();
-            transaction.oncomplete = () => resolve();
-            transaction.onerror = () => reject(transaction.error);
-        });
-        database.close();
-    });
+    await page.reload();
 }
 
 async function setup(page: Page, includeTarget = true) {
@@ -320,13 +307,17 @@ test('drafts belong to each conversation and survive a reload', async ({ page })
 
 test('conversation list remains usable at the review sizes in both themes', async ({ page }) => {
     await setup(page);
+
     for (const theme of ['light', 'dark']) {
         await page.evaluate((value) => document.documentElement.classList.toggle('dark', value === 'dark'), theme);
+
         for (const width of [390, 768, 1024, 1440]) {
             await page.setViewportSize({ width, height: 900 });
+
             if (width < 1024 && await page.getByRole('button', { name: 'Voltar para conversas', exact: true }).isVisible()) {
                 await page.getByRole('button', { name: 'Voltar para conversas', exact: true }).click();
             }
+
             await expect(page.getByRole('group', { name: 'Atribuição das conversas' })).toBeVisible();
             await expect(page.getByRole('button', { name: /^Não atribuídos/ })).toBeVisible();
             await page.waitForTimeout(250);
@@ -441,18 +432,22 @@ test('mobile loading indicators cover access, list, history and retry without bl
             new URL(route.request().url()).pathname.endsWith('/conversations')
         ) {
             await list;
+
             return route.fulfill({
                 status: 500,
                 json: { message: 'Falha temporária' },
             });
         }
+
         if (new URL(route.request().url()).pathname.endsWith('/messages')) {
             await history;
         }
+
         await route.fallback();
     };
     await page.route('**/workspaces/*/conversations**', loadingRoute);
     await clearChatCache(page);
+
     try {
         await page.reload();
         await expect(
@@ -492,7 +487,7 @@ test('mobile loading indicators cover access, list, history and retry without bl
             page.getByText('Não foi possível carregar as conversas.'),
         ).toHaveCount(0);
         await page.route(
-            '**/workspaces/*/conversations/*/messages',
+            '**/workspaces/*/conversations/*/messages*',
             async (route) => {
                 await history;
                 await route.fallback();
@@ -540,6 +535,7 @@ test('view loading ends after success, cancellation and network failure on mobil
     const navigation = page.getByRole('navigation', {
         name: 'Navegação inferior',
     });
+
     for (const outcome of ['success', 'cancel', 'error']) {
         let release!: () => void;
         const gate = new Promise<void>((resolve) => {
@@ -547,9 +543,14 @@ test('view loading ends after success, cancellation and network failure on mobil
         });
         await page.route('**/settings/profile', async (route) => {
             await gate;
-            if (outcome === 'error') return route.abort('failed');
+
+            if (outcome === 'error') {
+return route.abort('failed');
+}
+
             await route.continue();
         });
+
         try {
             await navigation
                 .getByRole('link', { name: 'Ajustes', exact: true })
@@ -559,18 +560,22 @@ test('view loading ends after success, cancellation and network failure on mobil
             );
             await expect(navigation).toBeVisible();
             await expect(page.locator('#nprogress')).toHaveCount(0);
+
             if (outcome === 'success') {
                 await page.screenshot({
                     path: testInfo.outputPath('loading-navigation-mobile.png'),
                 });
             }
+
             if (outcome === 'cancel') {
                 await navigation
                     .getByRole('link', { name: 'Conversas', exact: true })
                     .click();
             }
+
             release();
             await expect(page.locator('.navigation-loading')).toHaveCount(0);
+
             if (outcome === 'success') {
                 await expect(page).toHaveURL(/settings\/profile$/);
                 await navigation
@@ -599,6 +604,7 @@ test('startup logo stays visible before JavaScript loads and offers retry after 
         await gate;
         await route.continue();
     });
+
     try {
         await page.goto('/login', { waitUntil: 'commit' });
         await expect(page.locator('#app-startup')).toBeVisible();

@@ -5,12 +5,14 @@ use App\Models\Thread;
 use App\Models\UazapiConnection;
 use App\Models\User;
 use App\Models\WorkspaceMembership;
+use App\Services\Chat\MessagePersistenceService;
 use App\Services\Uazapi\VoiceAudioConverter;
 use Illuminate\Foundation\Testing\TestCase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Process\Exceptions\ProcessTimedOutException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
@@ -40,7 +42,7 @@ function voiceThread(): array
     $user = User::factory()->create();
     $workspace = $user->fresh()->currentWorkspace;
     $connection = UazapiConnection::factory()->create(['workspace_id' => $workspace->id]);
-    \Illuminate\Support\Facades\Cache::put('chat-access:'.$connection->id, ['allowed' => true, 'status' => 'connected'], 86400);
+    Cache::put('chat-access:'.$connection->id, ['allowed' => true, 'status' => 'connected'], 86400);
     $contact = Contact::factory()->create(['workspace_id' => $workspace->id]);
     $thread = Thread::factory()->create([
         'workspace_id' => $workspace->id, 'uazapi_connection_id' => $connection->id,
@@ -90,7 +92,7 @@ test('voice recordings are converted to OGG Opus and sent as ptt without persist
     });
     expect(is_file($source))->toBeFalse()
         ->and(glob(sys_get_temp_dir().'/chait-voice-*'))->toBe($directories)
-        ->and(DB::table('messages')->count())->toBe(0)
+        ->and(DB::table('messages')->count())->toBe(1)
         ->and($thread->fresh()->assigned_to_user_id)->toBe($user->id)
         ->and($thread->fresh()->status)->toBe('in_progress');
 })->with([
@@ -202,7 +204,7 @@ test('provider rejections fail while uncertain responses remain pending without 
     $result->assertStatus($pending ? 202 : (in_array($status, [413, 415, 429]) ? $status : 422))
         ->assertJsonPath('data.status', $pending ? 'confirmation_pending' : 'failed')
         ->assertJsonPath('data.track_id', $track)->assertDontSee('private');
-    expect($attempts)->toBe(1)->and(DB::table('messages')->count())->toBe(0);
+    expect($attempts)->toBe(1)->and(DB::table('messages')->count())->toBe(1);
 })->with([
     'bad file' => [400, ['error' => 'private details'], false],
     'credentials' => [401, ['error' => 'private token'], false],
@@ -237,8 +239,7 @@ test('voice sending rejects foreign workspaces and disconnected connections befo
         'file' => voiceFixture(), 'media_type' => 'voice', 'track_id' => (string) Str::uuid(),
     ])->assertStatus($expected);
     Process::assertNothingRan();
-    if ($scenario === 'disconnected') Http::assertSentCount(1);
-    else Http::assertNothingSent();
+    Http::assertNothingSent();
 })->with(['foreign-workspace', 'disconnected']);
 
 test('agents can start an unassigned conversation by sending voice', function () {
@@ -266,6 +267,7 @@ test('audio history normalizes received and sent voice and downloads authorized 
         },
         '*/message/download' => Http::response(['fileURL' => 'https://cdn.test/voice.mp3', 'mimetype' => 'audio/mpeg']),
     ]);
+    app(MessagePersistenceService::class)->store($thread, $message);
     $this->actingAs($user)->getJson(route('workspaces.conversations.messages', [$workspace, $thread]).'?track_id='.$track)
         ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.is_audio', true)
         ->assertJsonPath('data.0.is_voice', true)->assertJsonPath('data.0.duration_seconds', 3)

@@ -58,6 +58,11 @@ class Thread extends Model
         return $this->belongsToMany(Tag::class, 'tag_thread');
     }
 
+    public function messages(): HasMany
+    {
+        return $this->hasMany(Message::class);
+    }
+
     public function notes(): HasMany
     {
         return $this->hasMany(Note::class)->latest('id');

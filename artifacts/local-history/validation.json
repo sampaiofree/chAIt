@@ -1,0 +1,25 @@
+{
+  "date": "2026-12-10",
+  "timezone": "America/Sao_Paulo",
+  "backend": {
+    "passed": 938,
+    "assertions": 5244,
+    "php_memory_limit": "512M"
+  },
+  "frontend": {
+    "passed": 39
+  },
+  "browser": {
+    "realtime_passed": 14,
+    "local_navigation_passed": 14,
+    "permission_revocation_passed": 1
+  },
+  "build": "passed",
+  "typescript": "passed",
+  "changed_file_style": "passed",
+  "global_lint": "pre-existing style failures outside changed files",
+  "local_migration": "applied",
+  "contracted_provider_homologation": "not performed",
+  "representative_load_and_priority_queue_validation": "pending",
+  "performance": "2026-12-10-benchmark.json"
+}

@@ -1,105 +1,72 @@
-const lifetime = 7 * 24 * 60 * 60 * 1000;
-type Entry = { key: string; time: number; value: any };
+type Entry = { key: string; value: any };
 const memory = new Map<string, Entry>();
-let epoch = 0;
-let database: Promise<IDBDatabase | null> | undefined;
-function db() {
-    if (!database) {
-        database = new Promise((resolve) => {
-            try {
-                const request = indexedDB.open('chait-chat-cache', 1);
-                request.onupgradeneeded = () =>
-                    request.result.createObjectStore('entries', {
-                        keyPath: 'key',
-                    });
-                request.onsuccess = () => resolve(request.result);
-                request.onerror = () => resolve(null);
-                request.onblocked = () => resolve(null);
-            } catch {
-                resolve(null);
-            }
-        });
-    }
+let generation = 0;
 
-    return database;
+// This database contained only the old chat cache. Other IndexedDB databases are untouched.
+function removeLegacyHistory() {
+    try {
+        indexedDB.deleteDatabase('chait-chat-cache');
+    } catch {
+        /* IndexedDB can be unavailable in private browsing. */
+    }
 }
+removeLegacyHistory();
+
 export async function cacheGet<T>(key: string): Promise<T | null> {
-    const generation = epoch;
-    let entry = memory.get(key);
+    const entry = memory.get(key);
 
     if (!entry) {
-        const storage = await db();
-
-        if (storage) {
-            entry = await new Promise<Entry | undefined>((resolve) => {
-                const request = storage
-                    .transaction('entries')
-                    .objectStore('entries')
-                    .get(key);
-                request.onsuccess = () => resolve(request.result);
-                request.onerror = () => resolve(undefined);
-            });
-        }
-    }
-
-    if (generation !== epoch || !entry || Date.now() - entry.time > lifetime) {
         return null;
     }
 
+    memory.delete(key);
     memory.set(key, entry);
 
-    return entry.value as T;
+    return structuredClone(entry.value) as T;
 }
-export async function cachePut(key: string, value: unknown) {
-    const generation = epoch;
-    const entry = {
-        key,
-        time: Date.now(),
-        value: JSON.parse(JSON.stringify(value)),
-    };
-    memory.set(key, entry);
-    const storage = await db();
 
-    if (!storage || generation !== epoch) {
+export async function cachePut(key: string, value: any) {
+    const epoch = generation;
+    const snapshot = JSON.parse(JSON.stringify(value));
+
+    if (epoch !== generation) {
         return;
     }
 
-    try {
-        const tx = storage.transaction('entries', 'readwrite');
-        const store = tx.objectStore('entries');
-        store.put(entry);
-        const request = store.getAll();
-        request.onsuccess = () => {
-            const histories = (request.result as Entry[])
-                .filter((item) => item.key.includes(':history:'))
-                .sort((a, b) => b.time - a.time);
+    memory.delete(key);
 
-            for (const item of histories.slice(50)) {
-                store.delete(item.key);
-            }
-        };
-    } catch {
-        /* Storage is optional. */
+    if (key.includes(':history:') && snapshot.data?.length > 100) {
+        // An older cursor cannot describe a truncated page without leaving a gap.
+        return;
+    }
+
+    memory.set(key, { key, value: snapshot });
+    const histories = [...memory.keys()].filter((item) =>
+        item.includes(':history:'),
+    );
+
+    for (const expired of histories.slice(
+        0,
+        Math.max(0, histories.length - 5),
+    )) {
+        memory.delete(expired);
+    }
+
+    const lists = [...memory.keys()].filter(
+        (item) => !item.includes(':history:'),
+    );
+
+    for (const expired of lists.slice(0, Math.max(0, lists.length - 10))) {
+        memory.delete(expired);
     }
 }
+
 export async function clearChatCache() {
-    epoch++;
+    generation++;
     memory.clear();
-    const storage = await db();
+    removeLegacyHistory();
+}
 
-    if (!storage) {
-        return;
-    }
-
-    await new Promise<void>((resolve) => {
-        try {
-            const tx = storage.transaction('entries', 'readwrite');
-            tx.objectStore('entries').clear();
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => resolve();
-            tx.onabort = () => resolve();
-        } catch {
-            resolve();
-        }
-    });
+export function forgetChatCache(key: string) {
+    memory.delete(key);
 }

@@ -1,5 +1,7 @@
 # Chat em tempo real e controle de volume
 
+> **Atualização de 10/12/2026:** o [contrato de histórico local](../operacao/historico-local.md) substitui as regras anteriores de histórico exclusivo no provedor, bloqueio por conexão e IndexedDB. As demais responsabilidades deste documento permanecem como referência.
+
 Implementação de 16/10/2026. Ativação controlada por `CHAIT_REALTIME_ENABLED`. Não representa homologação de capacidade do servidor contratado.
 
 Para a instalação inicial, siga a ordem completa de [Deploy do chAIt](deploy.md#primeiro-deploy), revisada em 17/10/2026. Este guia complementa o procedimento com detalhes de persistência e operação.

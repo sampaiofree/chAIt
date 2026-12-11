@@ -13,10 +13,13 @@ use App\Models\Thread;
 use App\Models\UazapiConnection;
 use App\Models\Workspace;
 use App\Services\AuditLogService;
+use App\Services\Chat\ChatConnectionAccess;
+use App\Services\Chat\ChatHistory;
 use App\Services\Chat\ChatProjection;
 use App\Services\Chat\ChatPublisher;
 use App\Services\Chat\HumanAssignment;
 use App\Services\Chat\InboundEvents;
+use App\Services\Chat\MessagePersistenceService;
 use App\Services\Contacts\ContactReset;
 use App\Services\Flows\FlowAutomationControl;
 use App\Services\Flows\FlowExecutionManager;
@@ -49,8 +52,12 @@ class UazapiChatController extends Controller
             'phone' => $connection->phone,
             'connected_at' => $connection->connected_at,
             'last_checked_at' => $connection->provider_checked_at,
+            'provider_availability' => $connection->provider_availability,
+            'provider_available' => match ($connection->provider_availability) {
+                'available' => true, 'unavailable' => false, default => null
+            },
         ] : null;
-        if (config('chat.enabled') && $connection && $request->user()->canAccessWorkspace($workspace, WorkspaceRole::Admin)) {
+        if ($connection && $request->user()->canAccessWorkspace($workspace, WorkspaceRole::Admin)) {
             $data += $connection->only(['profile_name', 'profile_pic_url', 'last_disconnect_at', 'last_disconnect_reason']);
         }
 
@@ -102,64 +109,20 @@ class UazapiChatController extends Controller
 
     public function status(Request $request, Workspace $workspace, UazapiClient $uazapi): JsonResponse
     {
-        if (config('chat.enabled') && ! $request->attributes->get('chat_diagnostic')) {
+        if (! $request->attributes->get('chat_diagnostic')) {
             return $this->connection($request, $workspace);
         }
-        $this->ensureWorkspaceAccess($request->user(), $workspace);
-        $connection = UazapiConnection::query()->where('workspace_id', $workspace->id)->first();
+        $this->ensureWorkspaceAccess($request->user(), $workspace, WorkspaceRole::Admin);
+        $connection = UazapiConnection::where('workspace_id', $workspace->id)->first();
         if (! $connection) {
             return response()->json(['data' => null]);
         }
+        $data = app(ChatConnectionAccess::class)->check($connection, $uazapi);
+        $result = $this->connection($request, $workspace)->getData(true);
+        $result['data']['qr_code'] = $data['qrcode'] ?? $data['qrCode'] ?? data_get($data, 'instance.qrcode');
+        $result['data']['pairing_code'] = $data['pairingCode'] ?? data_get($data, 'instance.paircode');
 
-        $providerAvailable = true;
-        $checkedAt = now();
-        $qrCode = null;
-        $pairingCode = null;
-        try {
-            $data = $uazapi->status($connection);
-            $rawStatus = strtolower((string) (data_get($data, 'instance.status') ?? data_get($data, 'status.instance.status') ?? (is_string(data_get($data, 'status')) ? data_get($data, 'status') : 'disconnected')));
-            $connected = (bool) (data_get($data, 'status.connected') ?? in_array($rawStatus, ['connected', 'open', 'online'], true));
-            $phone = data_get($data, 'status.jid.user') ?? data_get($data, 'phone') ?? data_get($data, 'instance.phone');
-            $qrCode = data_get($data, 'qrcode') ?? data_get($data, 'qrCode') ?? data_get($data, 'instance.qrcode');
-            $pairingCode = data_get($data, 'pairingCode') ?? data_get($data, 'instance.paircode');
-            $connection->update([
-                'status' => $connected ? 'connected' : ($rawStatus ?: 'disconnected'),
-                'phone' => $phone ?: $connection->phone,
-                'connected_at' => $connected ? ($connection->connected_at ?? now()) : null,
-                'activated_at' => $connected ? ($connection->activated_at ?? now()) : $connection->activated_at,
-                'profile_name' => data_get($data, 'instance.profileName') ?? $connection->profile_name,
-                'profile_pic_url' => data_get($data, 'instance.profilePicUrl') ?? $connection->profile_pic_url,
-                'last_disconnect_at' => $this->providerTimestamp(data_get($data, 'instance.lastDisconnect')) ?? $connection->last_disconnect_at,
-                'last_disconnect_reason' => data_get($data, 'instance.lastDisconnectReason') ?? $connection->last_disconnect_reason,
-                'provider_checked_at' => $checkedAt,
-            ]);
-        } catch (UazapiDeferredException $exception) {
-            throw $exception;
-        } catch (HttpClientException|RuntimeException) {
-            $providerAvailable = false;
-            $connection->update(['provider_checked_at' => $checkedAt]);
-        }
-
-        $connection->refresh();
-        $result = [
-            'status' => $connection->status,
-            'phone' => $connection->phone,
-            'connected_at' => $connection->connected_at,
-            'provider_available' => $providerAvailable,
-            'last_checked_at' => $connection->provider_checked_at,
-        ];
-        if (WorkspaceRole::from($request->user()->membershipFor($workspace)->role)->atLeast(WorkspaceRole::Admin)) {
-            $result += [
-                'profile_name' => $connection->profile_name,
-                'profile_pic_url' => $connection->profile_pic_url,
-                'last_disconnect_at' => $connection->last_disconnect_at,
-                'last_disconnect_reason' => $connection->last_disconnect_reason,
-                'qr_code' => $qrCode,
-                'pairing_code' => $pairingCode,
-            ];
-        }
-
-        return response()->json(['data' => $result]);
+        return response()->json($result);
     }
 
     public function diagnose(Request $request, Workspace $workspace, UazapiClient $uazapi): JsonResponse
@@ -180,35 +143,19 @@ class UazapiChatController extends Controller
 
     public function history(Request $request, Workspace $workspace, Thread $thread, UazapiClient $uazapi): JsonResponse
     {
-        if (config('chat.enabled') && ! $request->attributes->get('chat_operation_direct')) {
-            return app(ChatController::class)->operation($request, $workspace, $thread, 'history');
-        }
         $this->authorizeThread($request, $workspace, $thread);
-        $thread->refresh();
-        $readVersion = (int) $thread->unread_version;
-        $connection = $thread->uazapiConnection;
-        abort_unless($connection, 404);
-        abort_unless(filled($thread->external_chat_id), 404);
-        $offset = (int) ($request->validate(['offset' => ['sometimes', 'integer', 'min:0', 'max:100000']])['offset'] ?? 0);
-        try {
-            $page = $this->asList($uazapi->messages($connection, $thread->external_chat_id, $offset), ['messages', 'data', 'items']);
-            $cutoff = app(ContactReset::class)->cutoff($workspace->id, $thread->external_chat_id);
-            $visible = fn ($message) => ! $cutoff || (($time = app(ChatProjection::class)->timestamp($message['messageTimestamp'] ?? $message['timestamp'] ?? null)) && $time->gt($cutoff));
-            $reachedReset = $cutoff && count(array_filter($page, $visible)) !== count($page);
-            $messages = array_reverse(array_values(array_filter($page, $visible)));
-            $trackId = $request->string('track_id')->toString();
-            if ($offset === 0 && $trackId !== '') {
-                $correlated = array_values(array_filter($this->asList($uazapi->messages($connection, $thread->external_chat_id, 0, $trackId, restrictToChat: true), ['messages', 'data', 'items']), fn ($item) => ($item['chatid'] ?? data_get($item, 'key.remoteJid')) === $thread->external_chat_id));
-                $messages = [...$messages, ...array_filter($correlated, $visible)];
-            }
-            $messages = collect($messages)->unique(fn (array $message) => (string) (data_get($message, 'id') ?? data_get($message, 'messageid') ?? data_get($message, 'track_id')))->values();
-
-            return response()->json(['data' => $messages->map(fn ($message) => $this->transientMessage($message, $workspace, $thread))->values(), 'next_offset' => ! $reachedReset && count($page) === 100 ? $offset + 100 : null, 'history_limited' => false, 'read_version' => $readVersion]);
-        } catch (UazapiDeferredException $exception) {
-            throw $exception;
-        } catch (HttpClientException|RuntimeException) {
-            return response()->json(['data' => [], 'next_offset' => null, 'history_limited' => true, 'message' => 'A UAZAPI não disponibilizou este histórico. Mensagens antigas podem ter expirado ou não terem sido sincronizadas pelo aparelho.'], 503);
+        $data = $request->validate([
+            'cursor' => ['nullable', 'string', 'max:512'],
+            'track_id' => ['nullable', 'string', 'max:191'],
+            'sync' => ['sometimes', 'boolean'],
+        ]);
+        $history = app(ChatHistory::class);
+        $page = $history->page($thread, $data['cursor'] ?? null, $data['track_id'] ?? null);
+        if ($request->boolean('sync') && empty($data['cursor']) && empty($data['track_id'])) {
+            $history->requestSync($thread, $request->user()->id);
         }
+
+        return response()->json($page);
     }
 
     public function markRead(Request $request, Workspace $workspace, Thread $thread, UazapiClient $uazapi): JsonResponse
@@ -579,6 +526,8 @@ class UazapiChatController extends Controller
             if ($isVoice) {
                 $providerMessage['mimetype'] = 'audio/ogg';
                 $providerMessage['duration_seconds'] = $voice['duration_seconds'];
+                $providerMessage['is_voice'] = true;
+                app(MessagePersistenceService::class)->store($thread, $providerMessage);
             }
             if (in_array(strtolower((string) data_get($providerMessage, 'status')), ['queued', 'pending'])) {
                 return response()->json(['data' => ['sent' => false, 'status' => 'confirmation_pending', 'track_id' => $trackId]], 202);
@@ -589,8 +538,16 @@ class UazapiChatController extends Controller
             }
         } else {
 
-            $trackId = config('chat.enabled') ? ($validated['track_id'] ?? (string) Str::uuid()) : null;
-            $sent = $uazapi->sendText($connection, $thread->external_chat_id ?: $thread->contact->phone, $validated['text'], $trackId);
+            $trackId = $validated['track_id'] ?? (string) Str::uuid();
+            try {
+                $sent = $uazapi->sendText($connection, $thread->external_chat_id ?: $thread->contact->phone, $validated['text'], $trackId);
+            } catch (UazapiDeferredException $exception) {
+                throw $exception;
+            } catch (UazapiRejectedException $exception) {
+                return response()->json(['data' => ['sent' => false, 'status' => 'failed', 'track_id' => $trackId]], 422);
+            } catch (HttpClientException|RuntimeException) {
+                return response()->json(['data' => ['sent' => false, 'status' => 'confirmation_pending', 'track_id' => $trackId]], 202);
+            }
             if (config('chat.enabled')) {
                 if (in_array(strtolower((string) ($sent['status'] ?? data_get($sent, 'message.status'))), ['queued', 'pending'], true)) {
                     return response()->json(['data' => ['sent' => false, 'status' => 'confirmation_pending', 'track_id' => $trackId]], 202);

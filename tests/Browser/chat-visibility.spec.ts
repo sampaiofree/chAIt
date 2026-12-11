@@ -36,7 +36,11 @@ test('team permissions persist, queue-only users consult, and revocation removes
         .filter({ hasText: 'agent@example.test' });
     async function setPermission(label: string, value: boolean) {
         const control = row.getByLabel(label, { exact: true });
-        if ((await control.isChecked()) === value) return;
+
+        if ((await control.isChecked()) === value) {
+return;
+}
+
         const saved = page.waitForResponse(
             (response) =>
                 response.request().method() === 'PATCH' &&
@@ -56,6 +60,7 @@ test('team permissions persist, queue-only users consult, and revocation removes
     await expect(
         row.getByLabel('Ver conversas não atribuídas', { exact: true }),
     ).toBeChecked();
+
     for (const theme of ['light', 'dark']) {
         await page.evaluate(
             (theme) =>
@@ -65,6 +70,7 @@ test('team permissions persist, queue-only users consult, and revocation removes
                 ),
             theme,
         );
+
         for (const width of [390, 1440]) {
             await page.setViewportSize({ width, height: 900 });
             await row.scrollIntoViewIfNeeded();
@@ -78,12 +84,15 @@ test('team permissions persist, queue-only users consult, and revocation removes
             });
         }
     }
+
     const context = await browser.newContext({
         viewport: { width: 1440, height: 900 },
     });
     const agent = await context.newPage();
+    await agent.clock.install();
     await agent.route('**/conversations**', (route) => {
         const path = new URL(route.request().url()).pathname;
+
         return route.fulfill({
             json: path.endsWith('/conversations')
                 ? {
@@ -136,7 +145,10 @@ test('team permissions persist, queue-only users consult, and revocation removes
         agent.getByRole('button', { name: 'Pausar automação', exact: true }),
     ).toHaveCount(0);
     await setPermission('Ver conversas não atribuídas', false);
-    // Uses the real access endpoint on the existing 15-second verification interval.
+    // Polls only the local access endpoint; advance its one-minute interval.
+    const accessCheck = agent.waitForResponse((response) => response.url().includes('/chat-access'));
+    await agent.clock.fastForward(61000);
+    expect((await (await accessCheck).json()).allowed).toBe(false);
     await expect(agent).toHaveURL(/settings\/profile/, { timeout: 25000 });
     await expect(
         agent.getByRole('link', { name: 'Conversas', exact: true }),

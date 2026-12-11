@@ -1,5 +1,7 @@
 # CHAIT — Ajuste da integração WhatsApp: operação por novas mensagens
 
+> **Atualização de 10/12/2026:** o [contrato de histórico local](operacao/historico-local.md) substitui as regras anteriores de histórico exclusivo no provedor, bloqueio por conexão e IndexedDB. As demais responsabilidades deste documento permanecem como referência.
+
 > **Tipo:** especificação de mudança para desenvolvimento (documento independente)
 > **Data:** 17/10/2026
 > **Status:** implementado localmente; comportamento da instância UAZAPI contratada ainda sujeito a homologação

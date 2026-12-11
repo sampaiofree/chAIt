@@ -7,8 +7,11 @@ use App\Models\Thread;
 use App\Models\UazapiConnection;
 use App\Models\UazapiInbox;
 use App\Queue\Middleware\WorkspaceCapacity;
+use App\Services\Chat\ChatConnectionAccess;
 use App\Services\Chat\ChatProjection;
 use App\Services\Chat\ChatPublisher;
+use App\Services\Chat\MessagePersistenceService;
+use App\Services\Chat\WhatsAppHumanControl;
 use App\Services\Chat\WhatsAppJid;
 use App\Services\Contacts\InternationalPhone;
 use App\Services\Flows\FlowInboundProcessor;
@@ -86,8 +89,10 @@ class ProcessInboundEvent implements ShouldQueue
                     if (in_array($raw, ['connected', 'open', 'online', 'disconnected', 'close', 'offline', 'connecting'], true)) {
                         $connected = in_array($raw, ['connected', 'open', 'online'], true);
                         $phone = app(InternationalPhone::class)->normalize($payload['owner'] ?? data_get($payload, 'instance.phone'));
-                        $connection->update(['status' => $connected ? 'connected' : ($raw === 'connecting' ? 'connecting' : 'disconnected'), 'phone' => $phone ?? $connection->phone, 'connected_at' => $connected ? ($connection->connected_at ?? now()) : null, 'activated_at' => $connected ? ($connection->activated_at ?? now()) : $connection->activated_at, 'provider_checked_at' => now()]);
-                        $publisher->send($connection->workspace_id, 'connection.changed', ['status' => $connection->status, 'phone' => $connection->phone, 'connected_at' => $connection->connected_at, 'last_checked_at' => $connection->provider_checked_at]);
+                        app(ChatConnectionAccess::class)->webhook(
+                            $connection, $connected ? 'connected' : ($raw === 'connecting' ? 'connecting' : 'disconnected'),
+                            ['phone' => $phone ?? $connection->phone], $inbox->accepted_at ?? $inbox->created_at,
+                        );
                         $decision = 'connection_updated';
                     }
                 } elseif ($inbox->event_type === 'messages' || $inbox->event_type === 'chats') {
@@ -121,9 +126,13 @@ class ProcessInboundEvent implements ShouldQueue
                         $decision = 'outbound_unknown';
                     }
                     if ($thread && $message) {
-                        $serialized = app(UazapiChatController::class)->transientMessage($message, $connection->workspace, $thread);
+                        $persistence = app(MessagePersistenceService::class);
+                        $stored = $persistence->store($thread, $message);
+                        $serialized = $stored ? $persistence->serialize($stored, $thread) : app(UazapiChatController::class)->transientMessage($message, $connection->workspace, $thread);
                         $publisher->send($connection->workspace_id, 'message.received', $serialized, $thread->id);
-                        if (! $fromMe) {
+                        if ($fromMe) {
+                            app(WhatsAppHumanControl::class)->handle($thread, $message);
+                        } else {
                             $flows->handle($connection, $thread, $message, $inbox->id);
                         }
                     }
@@ -133,6 +142,7 @@ class ProcessInboundEvent implements ShouldQueue
                     $thread = Thread::where('uazapi_connection_id', $connection->id)->where('external_chat_id', $inbox->chat_id)->first();
                     $decision = $thread ? 'receipt_known' : 'receipt_unknown';
                     if ($thread && is_array($ids) && in_array($state, ['sent', 'delivered', 'read', 'played', 'failed'], true)) {
+                        app(MessagePersistenceService::class)->receipts($thread, $ids, $state);
                         $publisher->send($connection->workspace_id, 'message.status', ['ids' => array_values(array_filter($ids, 'is_string')), 'status' => $state], $thread->id);
                     }
                 }

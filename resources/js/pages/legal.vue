@@ -264,9 +264,10 @@ const sections = [
                         <p>
                             A plataforma utiliza cookies para manter a sessão,
                             proteger formulários e lembrar preferências de
-                            navegação. Recursos da área de atendimento também
-                            podem armazenar dados de conversas no navegador para
-                            agilizar a exibição e preservar temporariamente o
+                            navegação. O histórico de mensagens usa apenas
+                            memória temporária no navegador, sem cópia
+                            persistente no IndexedDB. Rascunhos e preferências
+                            podem ser mantidos durante a sessão para preservar o
                             trabalho em andamento.
                         </p>
                         <p>
@@ -299,12 +300,20 @@ const sections = [
                         <h2 id="retencao-title">8. Retenção e exclusão</h2>
                         <p>
                             O chAIt mantém dados de cadastro, contatos,
-                            configurações e registros operacionais, incluindo
-                            prévias de mensagens. O histórico das conversas é
-                            consultado no provedor de mensagens, e recursos do
-                            atendimento podem usar cópias temporárias no
-                            navegador. Arquivos utilizados em automações também
-                            podem ficar armazenados na plataforma.
+                            configurações e registros operacionais. O histórico
+                            local armazena textos, legendas, identificadores e
+                            metadados das mensagens para consulta pela equipe
+                            autorizada, inclusive quando o WhatsApp está
+                            desconectado. Não há expiração automática desse
+                            histórico nesta etapa; ele permanece até uma
+                            exclusão autorizada, observadas as obrigações
+                            aplicáveis. A exclusão de um contato remove o
+                            histórico associado. Arquivos de conversas ficam no
+                            provedor de mensagens e podem se tornar
+                            indisponíveis; a plataforma conserva suas
+                            referências e metadados. Arquivos utilizados em
+                            automações também podem ficar armazenados na
+                            plataforma.
                         </p>
                         <p>
                             A conservação e a exclusão dependem da finalidade,

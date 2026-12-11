@@ -1,13 +1,17 @@
 <?php
 
 use App\Events\ChatUpdate;
+use App\Http\Controllers\Chat\ChatController;
 use App\Jobs\Chat\ImportChats;
 use App\Jobs\Chat\PrepareAiInput;
 use App\Jobs\Chat\ProcessChatOperation;
 use App\Jobs\Chat\ProcessConnectionOperation;
 use App\Jobs\Chat\ProcessInboundEvent;
+use App\Jobs\Chat\SyncChatHistory;
 use App\Jobs\ProcessAiTurn;
+use App\Jobs\ProcessFlowMessageBatch;
 use App\Models\AiSession;
+use App\Models\AutomationContext;
 use App\Models\ChatOperation;
 use App\Models\Contact;
 use App\Models\ContactChannel;
@@ -27,12 +31,16 @@ use App\Services\Chat\ChatProjection;
 use App\Services\Chat\ChatPublisher;
 use App\Services\Chat\TransportContext;
 use App\Services\Chat\WhatsAppJid;
+use App\Services\Flows\AiSessionService;
+use App\Services\Flows\FlowAutomationControl;
+use App\Services\Flows\FlowExecutionManager;
 use App\Services\Flows\FlowInboundProcessor;
 use App\Services\Flows\FlowMessageGrouping;
 use App\Services\Uazapi\UazapiClient;
 use App\Services\Uazapi\UazapiDeferredException;
 use App\Services\Uazapi\UazapiGate;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -114,18 +122,18 @@ test('an empty workspace lists no provider chats in either mode', function (bool
     Http::assertNothingSent();
 })->with([true, false]);
 
-test('disconnection blocks the API while preserving local conversations', function (bool $realtime) {
+test('disconnection preserves local API access and conversations', function (bool $realtime) {
     config(['chat.enabled' => $realtime]);
     $f = runtimeChat();
     $f['connection']->update(['status' => 'disconnected', 'chat_import_status' => 'failed', 'chat_last_reconciled_at' => now()->subDays(2)]);
     Http::fake(['*/instance/status' => Http::response(['status' => 'disconnected'])]);
 
     $this->actingAs($f['user'])->getJson(route('workspaces.conversations.index', $f['workspace']))
-        ->assertStatus(409);
+        ->assertOk();
     expect($f['thread']->fresh())->not->toBeNull();
     app(ChatMaintenance::class)->recover();
     Queue::assertNotPushed(ImportChats::class);
-    Http::assertSentCount(1);
+    Http::assertNothingSent();
 })->with([true, false]);
 
 test('retired import endpoint and jobs never scan the provider', function () {
@@ -314,9 +322,8 @@ test('history uses the original Brazilian WhatsApp JID even when its digits are 
     Http::fake(['*/message/find' => Http::response(['messages' => []])]);
 
     $this->actingAs($f['user'])->getJson(route('workspaces.conversations.messages', [$f['workspace'], $thread]))
-        ->assertOk();
-    Http::assertSentCount(1);
-    Http::assertSent(fn ($request) => str_ends_with($request->url(), '/message/find') && $request['chatid'] === $jid);
+        ->assertOk()->assertJsonPath('data.0.id', 'legacy-jid');
+    Http::assertNothingSent();
 });
 
 test('a legacy WhatsApp JID reuses its ninth-digit contact', function () {
@@ -489,16 +496,17 @@ test('oversize and unauthorized webhooks are rejected before storing content', f
     expect(UazapiInbox::count())->toBe(0);
 });
 
-test('opening history queues one read and clears its temporary payload on completion', function () {
+test('opening history returns local data immediately and queues an optional sync', function () {
     $f = runtimeChat();
     Http::fake(['*/message/find' => Http::response(['messages' => [['id' => 'history-message', 'chatid' => $f['thread']->external_chat_id, 'text' => 'history content', 'messageType' => 'text']]])]);
-    $response = $this->actingAs($f['user'])->getJson(route('workspaces.conversations.messages', [$f['workspace'], $f['thread']]))->assertStatus(202);
-    $operation = ChatOperation::findOrFail($response->json('data.operation_id'));
+    $url = route('workspaces.conversations.messages', [$f['workspace'], $f['thread']]);
+    $this->actingAs($f['user'])->getJson($url.'?sync=1')->assertOk()->assertJsonCount(0, 'data');
     Http::assertNothingSent();
-    app()->call([new ProcessChatOperation($operation->id), 'handle']);
-    expect($operation->fresh()->status)->toBe('completed')->and($operation->fresh()->payload)->toBeNull();
+    Queue::assertPushed(SyncChatHistory::class, 1);
+    app()->call([new SyncChatHistory($f['thread']->id, $f['workspace']->id, $f['connection']->id, $f['user']->id, now()->timestamp), 'handle']);
+    $this->getJson($url)->assertOk()->assertJsonPath('data.0.text', 'history content');
     Http::assertSentCount(1);
-    expect(DB::table('chat_operations')->first()->payload)->toBeNull();
+    expect(DB::table('chat_operations')->count())->toBe(0);
 });
 
 test('queued sends revalidate ownership and never send after transfer', function () {
@@ -869,7 +877,7 @@ test('AI groups accepted texts and keeps media ahead of later text', function ()
     $grouping->process($ids[2]);
     Http::assertNothingSent();
 
-    (new WorkspaceCapacity('ai'))->handle(new \App\Jobs\ProcessFlowMessageBatch($ids[0], true), fn ($job) => app()->call([$job, 'handle']));
+    (new WorkspaceCapacity('ai'))->handle(new ProcessFlowMessageBatch($ids[0], true), fn ($job) => app()->call([$job, 'handle']));
     Http::assertSent(fn ($request) => data_get($request->data(), 'input.0.content.0.text') === "Primeira parte\nSegunda parte");
     expect(AiSession::sole()->message_count)->toBe(2);
 
@@ -880,7 +888,7 @@ test('AI groups accepted texts and keeps media ahead of later text', function ()
     ]);
     app()->call([new ProcessChatOperation($transport->id), 'handle']);
     Cache::forget('chat-provider:connection:'.$f['connection']->id.':pace');
-    app(\App\Services\Flows\AiSessionService::class)->reconcileSend(AiSession::sole()->id);
+    app(AiSessionService::class)->reconcileSend(AiSession::sole()->id);
     expect(AiSession::sole()->execution->context)->not->toHaveKey('ai_pending_send');
     $grouping->process($ids[2]);
     $grouping->process($ids[1]);
@@ -891,9 +899,9 @@ test('AI groups accepted texts and keeps media ahead of later text', function ()
 it('counts each assignment before pagination and independently of the selected tab', function () {
     $f = runtimeChat();
     Thread::factory()->create(['workspace_id' => $f['workspace']->id, 'uazapi_connection_id' => $f['connection']->id, 'contact_id' => $f['thread']->contact_id, 'assigned_to_user_id' => null, 'status' => 'open']);
-    $request = Illuminate\Http\Request::create('/', 'GET', ['assignment' => 'mine', 'status' => 'open']);
+    $request = Request::create('/', 'GET', ['assignment' => 'mine', 'status' => 'open']);
     $request->setUserResolver(fn () => $f['user']);
-    $response = app(App\Http\Controllers\Chat\ChatController::class)->index($request, $f['workspace'], app(ChatProjection::class));
+    $response = app(ChatController::class)->index($request, $f['workspace'], app(ChatProjection::class));
     $data = $response->getData(true);
     expect($data['counts'])->toBe(['all' => 2, 'mine' => 1, 'unassigned' => 1]);
     expect($data['data'])->toHaveCount(1);
@@ -904,13 +912,80 @@ it('counts conversations beyond the page and applies the search to every tab', f
     $f['thread']->contact->update(['display_name' => 'BuscaUnica']);
     $otherContact = Contact::factory()->create(['workspace_id' => $f['workspace']->id, 'display_name' => 'Outro contato']);
     Thread::factory()->count(201)->create(['workspace_id' => $f['workspace']->id, 'uazapi_connection_id' => $f['connection']->id, 'contact_id' => $otherContact->id, 'assigned_to_user_id' => null]);
-    $request = Illuminate\Http\Request::create('/', 'GET');
+    $request = Request::create('/', 'GET');
     $request->setUserResolver(fn () => $f['user']);
-    $controller = app(App\Http\Controllers\Chat\ChatController::class);
+    $controller = app(ChatController::class);
     $data = $controller->index($request, $f['workspace'], app(ChatProjection::class))->getData(true);
     expect($data['counts'])->toBe(['all' => 202, 'mine' => 1, 'unassigned' => 201]);
     expect($data['data'])->toHaveCount(200);
     $request->query->set('search', 'BuscaUnica');
     $data = $controller->index($request, $f['workspace'], app(ChatProjection::class))->getData(true);
     expect($data['counts'])->toBe(['all' => 1, 'mine' => 1, 'unassigned' => 0]);
+});
+
+test('phone replies open human attendance and hash releases human and manual pauses', function (string $text, array $content) {
+    $f = runtimeChat();
+    $f['thread']->update(['status' => 'bot', 'human_opened_at' => null, 'assigned_to_user_id' => null]);
+    $receive = function (string $id, array $message) use ($f): void {
+        receiveRuntimeWebhook($f, runtimeWebhook($f, $id, ['message' => $message]))->assertOk();
+        $inbox = UazapiInbox::latest('id')->first();
+        app()->call([new ProcessInboundEvent($inbox->id), 'handle']);
+        expect($inbox->fresh()->status)->toBe('processed');
+    };
+    $receive('phone-reply', ['fromMe' => true, 'text' => '', 'messageType' => 'audio']);
+    expect($f['thread']->fresh()->status)->toBe('open')
+        ->and($f['thread']->fresh()->human_opened_at)->not->toBeNull();
+    expect(DB::table('automation_pauses')->where('reason', 'human')->whereNull('released_at')->count())->toBe(1);
+    $receive('phone-reply-again', ['fromMe' => true, 'text' => 'Vou verificar']);
+    expect(DB::table('automation_pauses')->where('reason', 'human')->whereNull('released_at')->count())->toBe(1);
+    app(FlowAutomationControl::class)->pause($f['thread']->fresh(), $f['user']->id, null);
+    $receive('customer-hash', ['text' => '#']);
+    expect(DB::table('automation_pauses')->whereNull('released_at')->count())->toBe(2);
+    $receive('phone-resume', ['fromMe' => true, 'text' => $text, 'content' => $content]);
+    expect($f['thread']->fresh()->status)->toBe('completed')
+        ->and($f['thread']->fresh()->human_opened_at)->toBeNull()
+        ->and(DB::table('automation_pauses')->whereNull('released_at')->count())->toBe(0);
+    $context = AutomationContext::where('contact_id', $f['thread']->contact_id)->sole();
+    expect(app(FlowExecutionManager::class)->blockers($context))->toBe([]);
+})->with([
+    'hash' => ['#', []],
+    'embedded hash' => ['Finalizado # obrigado', []],
+    'caption' => ['', ['caption' => 'Finalizado #']],
+]);
+
+test('API echoes leave human control unchanged', function (string $source, string $text) {
+    $f = runtimeChat();
+    $f['thread']->update(['status' => 'bot', 'human_opened_at' => null, 'assigned_to_user_id' => null]);
+    app(FlowAutomationControl::class)->pause($f['thread'], $f['user']->id, null);
+    $extra = $source === 'provider' ? ['wasSentByApi' => true] : ['track_id' => 'known-send'];
+    if ($source === 'tracked') {
+        app(ChatOperations::class)->create($f['thread'], $f['user']->id, 'send', ['text' => $text, 'track_id' => 'known-send']);
+    }
+    receiveRuntimeWebhook($f, runtimeWebhook($f, 'api-echo', ['message' => ['fromMe' => true, 'text' => $text, ...$extra]]))->assertOk();
+    $inbox = UazapiInbox::sole();
+    app()->call([new ProcessInboundEvent($inbox->id), 'handle']);
+    expect($inbox->fresh()->status)->toBe('processed')
+        ->and($f['thread']->fresh()->status)->toBe('bot')
+        ->and($f['thread']->fresh()->human_opened_at)->toBeNull()
+        ->and(DB::table('automation_pauses')->whereNull('released_at')->count())->toBe(1);
+})->with(['provider', 'tracked'])->with(['Resposta', '#']);
+
+test('phone takeover interrupts active AI and resume preserves other contacts pauses', function () {
+    $f = runtimeChat();
+    $a = runtimeAi($f);
+    $other = runtimeChat();
+    app(FlowAutomationControl::class)->pause($other['thread'], $other['user']->id, null);
+    receiveRuntimeWebhook($f, runtimeWebhook($f, 'takeover', ['message' => ['fromMe' => true]]))->assertOk();
+    $inbox = UazapiInbox::latest('id')->first();
+    app()->call([new ProcessInboundEvent($inbox->id), 'handle']);
+    app()->call([new ProcessInboundEvent($inbox->id), 'handle']);
+    expect($inbox->fresh()->status)->toBe('processed')
+        ->and($a['execution']->fresh()->status)->toBe('interrupted')
+        ->and($f['thread']->fresh()->assigned_to_user_id)->toBe($f['user']->id);
+    receiveRuntimeWebhook($f, runtimeWebhook($f, 'release', ['message' => ['fromMe' => true, 'text' => '#']]))->assertOk();
+    app()->call([new ProcessInboundEvent(UazapiInbox::latest('id')->value('id')), 'handle']);
+    expect($f['thread']->fresh()->assigned_to_user_id)->toBeNull()
+        ->and($f['thread']->fresh()->last_assigned_to_user_id)->toBe($f['user']->id)
+        ->and($a['execution']->fresh()->status)->toBe('interrupted');
+    expect(DB::table('automation_pauses')->where('contact_id', $other['thread']->contact_id)->whereNull('released_at')->count())->toBe(1);
 });

@@ -28,6 +28,7 @@ const pairingCode = ref('');
 const busy = ref(false);
 const error = ref('');
 let timer = 0;
+let pairingUntil = 0;
 const realtimeEnabled = !!page.props.chatRealtime?.enabled;
 let realtime: ReturnType<typeof openChatRealtime> | undefined;
 const root = `/workspaces/${workspace.id}`;
@@ -80,8 +81,8 @@ async function api(path: string, init: RequestInit = {}) {
 async function refresh(diagnostic = false) {
     try {
         const result = await api(
-            `${root}/uazapi/${realtimeEnabled ? (diagnostic ? 'diagnose' : 'connection') : 'status'}`,
-            diagnostic && realtimeEnabled ? { method: 'POST', body: '{}' } : {},
+            `${root}/uazapi/${diagnostic ? 'diagnose' : 'connection'}`,
+            diagnostic ? { method: 'POST', body: '{}' } : {},
         );
         connection.value = result.data;
         if (result.data?.status === 'connected') {
@@ -116,6 +117,7 @@ async function connect() {
         } as Connection;
         qrCode.value = result.data.qr_code || '';
         pairingCode.value = result.data.pairing_code || '';
+        pairingUntil = Date.now() + 120000;
         await refresh();
     } catch (caught: any) {
         error.value = caught.message;
@@ -182,8 +184,15 @@ onMounted(async () => {
         await realtime.ready;
     }
     await refresh();
-    if (!realtimeEnabled)
-        timer = window.setInterval(() => void refresh(), 5000);
+    timer = window.setInterval(() => {
+        if (document.hidden) return;
+        if (
+            connection.value?.status === 'connecting' &&
+            Date.now() < pairingUntil
+        )
+            void refresh(true);
+        else if (!realtimeEnabled) void refresh();
+    }, 5000);
 });
 onUnmounted(() => {
     window.clearInterval(timer);
@@ -234,7 +243,9 @@ onUnmounted(() => {
                     Status conhecido pela última confirmação. Atualização
                     automática por eventos.
                 </AppNotice>
-                <AppNotice v-if="error" :key="error" variant="error">{{ error }}</AppNotice>
+                <AppNotice v-if="error" :key="error" variant="error">{{
+                    error
+                }}</AppNotice>
                 <div class="details">
                     <div>
                         <small>Número</small

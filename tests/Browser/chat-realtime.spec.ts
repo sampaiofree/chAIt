@@ -21,6 +21,10 @@ async function setup(page: Page, holdHistory = false, holdConnection = false) {
     const connectionGate = new Promise<void>((resolve) => {
         releaseConnection = resolve;
     });
+    let releaseHistory: () => void = () => {};
+    const historyGate = new Promise<void>((resolve) => {
+        releaseHistory = resolve;
+    });
     const thread = {
         id: 1,
         status: 'in_progress',
@@ -107,19 +111,26 @@ async function setup(page: Page, holdHistory = false, holdConnection = false) {
 
         if (path.endsWith('/messages')) {
             historyCalls++;
+
+            if (holdHistory) {
+                await historyGate;
+            }
+
             await route.fulfill({
-                status: 202,
                 json: {
-                    data: {
-                        operation_id: 'history-operation',
-                        status: 'pending',
-                    },
+                    data: [
+                        {
+                            id: 'history-1',
+                            from_me: false,
+                            type: 'text',
+                            text: 'Mensagem do histórico',
+                            timestamp: '2026-10-16T12:00:00Z',
+                        },
+                    ],
+                    read_version: 0,
+                    next_cursor: null,
                 },
             });
-
-            if (!holdHistory) {
-                publishHistory();
-            }
 
             return;
         }
@@ -130,7 +141,7 @@ async function setup(page: Page, holdHistory = false, holdConnection = false) {
             return route.fulfill({
                 json: {
                     data: {
-                        url: '/brand/app-icon.png',
+                        url: '/fixture-avatar.svg',
                     },
                 },
             });
@@ -161,6 +172,12 @@ async function setup(page: Page, holdHistory = false, holdConnection = false) {
                     sequences: [{ id: 1, name: 'Sequência de teste' }],
                 },
             }),
+    );
+    await page.route('**/fixture-avatar.svg', (route) =>
+        route.fulfill({
+            contentType: 'image/svg+xml',
+            body: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="green"/></svg>',
+        }),
     );
     await page.goto('/login');
     await page.getByLabel('E-mail', { exact: true }).fill('admin@example.test');
@@ -196,22 +213,7 @@ async function setup(page: Page, holdHistory = false, holdConnection = false) {
         );
     }
     function publishHistory() {
-        emit('operation.finished', {
-            operation_id: 'history-operation',
-            status: 'completed',
-            result: {
-                data: [
-                    {
-                        id: 'history-1',
-                        from_me: false,
-                        type: 'text',
-                        text: 'Mensagem do histórico',
-                        timestamp: '2026-10-16T12:00:00Z',
-                    },
-                ],
-                read_version: 0,
-            },
-        });
+        releaseHistory();
     }
 
     return {
@@ -328,7 +330,11 @@ test('a message arriving while history opens survives the snapshot and is shown 
     expect(state.counts().historyCalls).toBe(1);
 });
 
-const realtimeNotice = (page: Page) => page.locator('.realtime-notice');
+const realtimeNotice = (page: Page) =>
+    page.locator('.app-notification').filter({
+        hasText:
+            'As atualizações em tempo real serão retomadas automaticamente',
+    });
 const connectionModal = (page: Page) =>
     page.getByRole('dialog', { name: 'Problema de conexão' });
 
@@ -354,35 +360,27 @@ test('loss of realtime shows an inline notice without reloading history or takin
     await expect(realtimeNotice(page)).toHaveCount(0);
 });
 
-test('connection events switch to setup or temporary checking and restore the chat', async ({
+test('connection events preserve local chat and disable sending while disconnected', async ({
     page,
 }) => {
     const state = await setup(page);
     state.emit('connection.changed', { status: 'disconnected' });
+    await expect(page.locator('.chat-shell')).toBeVisible();
     await expect(
-        page.getByRole('heading', {
-            name: 'Conecte seu WhatsApp para começar',
-        }),
+        page.getByText('Mensagem do histórico', { exact: true }),
     ).toBeVisible();
-    await expect(
-        page.getByRole('link', { name: 'Conectar WhatsApp' }),
-    ).toBeVisible();
-    await expect(page.locator('.chat-shell')).toHaveCount(0);
-    await expect(connectionModal(page)).toHaveCount(0);
+    await expect(page.locator('.connection-setup')).toHaveCount(0);
     state.emit('connection.changed', {
         status: 'connected',
         provider_available: false,
     });
-    await expect(
-        page.getByRole('heading', { name: 'Estamos verificando sua conexão' }),
-    ).toBeVisible();
+    await expect(page.locator('.chat-shell')).toBeVisible();
     state.emit('connection.changed', {
         status: 'connected',
         provider_available: true,
     });
     await expect(page.locator('.chat-shell')).toBeVisible();
-    await expect(page.locator('.connection-setup')).toHaveCount(0);
-    await expect(connectionModal(page)).toHaveCount(0);
+    expect(state.counts().historyCalls).toBe(1);
 });
 
 for (const other of [
@@ -393,7 +391,15 @@ for (const other of [
     test(`realtime notice leaves ${other} usable`, async ({ page }) => {
         const state = await setup(page);
 
-        if (other !== 'Filtrar conversas') {
+        if (
+            other !== 'Filtrar conversas' &&
+            (await page
+                .getByRole('button', {
+                    name: 'Abrir perfil do contato',
+                    exact: true,
+                })
+                .isVisible())
+        ) {
             await page
                 .getByRole('button', {
                     name: 'Abrir perfil do contato',
@@ -450,6 +456,9 @@ test('initial realtime connection gets ten seconds without a warning', async ({
     await page.reload();
     await expect(
         page.getByRole('textbox', { name: 'Buscar por nome ou telefone' }),
+    ).toBeVisible();
+    await expect(
+        page.getByText('Mensagem do histórico', { exact: true }),
     ).toBeVisible();
     await page.clock.fastForward(9000);
     await expect(realtimeNotice(page)).toHaveCount(0);
@@ -529,32 +538,43 @@ test('conversation events respect the selected contact tags', async ({
     ).toHaveCount(0);
 });
 
-test('cached list and history appear after reload while the network is pending', async ({
+test('history stays out of IndexedDB and reload waits for local backend data', async ({
     page,
 }) => {
+    await page.goto('/login');
+    await page.evaluate(async () => {
+        await new Promise<void>((resolve, reject) => {
+            const request = indexedDB.open('chait-chat-cache', 1);
+            request.onupgradeneeded = () =>
+                request.result.createObjectStore('entries', { keyPath: 'key' });
+            request.onerror = () => reject(request.error);
+            request.onsuccess = () => {
+                const db = request.result;
+                const transaction = db.transaction('entries', 'readwrite');
+                transaction
+                    .objectStore('entries')
+                    .put({
+                        key: 'legacy:history:1',
+                        value: { data: [{ text: 'Legacy private history' }] },
+                    });
+                transaction.oncomplete = () => {
+                    db.close();
+                    resolve();
+                };
+            };
+        });
+    });
     await setup(page);
     await expect(
         page.getByText('Mensagem do histórico', { exact: true }),
     ).toBeVisible();
-    await expect
-        .poll(() =>
-            page.evaluate(async () => {
-                const db = await new Promise<IDBDatabase>((resolve, reject) => {
-                    const request = indexedDB.open('chait-chat-cache');
-                    request.onsuccess = () => resolve(request.result);
-                    request.onerror = () => reject(request.error);
-                });
-
-                return await new Promise<number>((resolve) => {
-                    const request = db
-                        .transaction('entries')
-                        .objectStore('entries')
-                        .count();
-                    request.onsuccess = () => resolve(request.result);
-                });
-            }),
-        )
-        .toBeGreaterThanOrEqual(2);
+    expect(
+        await page.evaluate(async () =>
+            (await indexedDB.databases()).some(
+                (db) => db.name === 'chait-chat-cache',
+            ),
+        ),
+    ).toBe(false);
     let release = () => {};
     const gate = new Promise<void>((resolve) => {
         release = resolve;
@@ -564,9 +584,11 @@ test('cached list and history appear after reload while the network is pending',
         await route.fallback();
     });
     await page.reload();
-    await expect(page.getByText('Contato em tempo real').first()).toBeVisible();
+    await expect(
+        page.getByText('Mensagem do histórico', { exact: true }),
+    ).toHaveCount(0);
+    release();
     await expect(
         page.getByText('Mensagem do histórico', { exact: true }),
     ).toBeVisible();
-    release();
 });

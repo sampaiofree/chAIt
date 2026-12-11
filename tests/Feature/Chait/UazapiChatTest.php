@@ -9,6 +9,7 @@ use App\Models\UazapiInbox;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Models\WorkspaceMembership;
+use App\Services\Chat\MessagePersistenceService;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Http\UploadedFile;
@@ -120,7 +121,7 @@ test('workspace status refresh uses the instance token and updates the connected
     ]);
 
     $this->actingAs($user)
-        ->getJson(route('workspaces.uazapi.status', $workspace))
+        ->postJson(route('workspaces.uazapi.diagnose', $workspace))
         ->assertOk()
         ->assertJsonPath('data.status', 'connected')
         ->assertJsonPath('data.phone', '5511998765432');
@@ -141,7 +142,7 @@ test('provider outage is reported separately from the last known connection stat
         'profile_name' => 'Atendimento',
     ]);
 
-    $this->actingAs($user)->getJson(route('workspaces.uazapi.status', $workspace))
+    $this->actingAs($user)->postJson(route('workspaces.uazapi.diagnose', $workspace))
         ->assertOk()
         ->assertJsonPath('data.status', 'connected')
         ->assertJsonPath('data.provider_available', false)
@@ -374,7 +375,7 @@ test('sending an image returns provider metadata with a correlation id without s
     Http::assertSent(fn (ClientRequest $request) => $request->url() === 'https://api.uazapi.test/send/media'
         && $request['track_id'] === $trackId
         && $request['type'] === 'image');
-    expect(DB::table('messages')->count())->toBe(0);
+    expect(DB::table('messages')->count())->toBe(1);
 });
 
 test('an image send timeout remains pending and is not reported as a failed resend', function () {
@@ -399,12 +400,13 @@ test('an image send timeout remains pending and is not reported as a failed rese
         ->assertJsonPath('data.status', 'confirmation_pending')
         ->assertJsonPath('data.track_id', 'timeout-attempt-1');
 
-    expect($attempts)->toBe(1)->and(DB::table('messages')->count())->toBe(0)
+    expect($attempts)->toBe(1)->and(DB::table('messages')->count())->toBe(1)
+        ->and(DB::table('messages')->value('lifecycle_status'))->toBe('confirmation_pending')
         ->and($thread->fresh()->assigned_to_user_id)->toBe($user->id)
         ->and($thread->fresh()->status)->toBe('in_progress');
 });
 
-test('history normalizes image metadata and searches the provider by send correlation id', function () {
+test('local history normalizes image metadata and filters by send correlation id', function () {
     config(['services.uazapi.base_url' => 'https://api.uazapi.test']);
     Http::fake(['*/message/find' => function (ClientRequest $request) {
         if ($request['track_id'] ?? null) {
@@ -430,15 +432,19 @@ test('history normalizes image metadata and searches the provider by send correl
         'unread_version' => 3,
     ]);
 
+    app(MessagePersistenceService::class)->store($thread, [
+        'id' => 'provider-message-2', 'track_id' => 'send-attempt-2', 'fromMe' => true,
+        'messageType' => 'image', 'text' => 'Legenda', 'fileURL' => 'https://cdn.test/image.jpg',
+    ]);
     $this->actingAs($user)->getJson(route('workspaces.conversations.messages', [$workspace, $thread]).'?track_id=send-attempt-2')
         ->assertOk()
         ->assertJsonPath('data.0.id', 'provider-message-2')
         ->assertJsonPath('data.0.track_id', 'send-attempt-2')
         ->assertJsonPath('data.0.is_image', true)
         ->assertJsonPath('data.0.caption', 'Legenda')
-        ->assertJsonPath('data.0.media_url', 'https://cdn.test/image.jpg')
+        ->assertJsonPath('data.0.media_url', null)
         ->assertJsonPath('read_version', 3);
-    Http::assertSent(fn ($request) => $request->url() === 'https://api.uazapi.test/message/find' && ($request['track_id'] ?? null) === 'send-attempt-2' && $request['chatid'] === $thread->external_chat_id);
+    Http::assertNothingSent();
 
 });
 
@@ -523,28 +529,24 @@ test('UAZAPI webhooks are deduplicated and message bodies are not persisted', fu
         ->and(DB::table('threads')->where('uazapi_connection_id', $connection->id)->count())->toBe(1)
         ->and(Thread::query()->where('uazapi_connection_id', $connection->id)->value('unread_count'))->toBe(2)
         ->and(Thread::query()->where('uazapi_connection_id', $connection->id)->value('unread_version'))->toBe(2)
-        ->and(DB::table('messages')->count())->toBe(0);
+        ->and(DB::table('messages')->count())->toBe(2);
 });
 
-test('known conversation history is paged by its chat id without scanning chats', function () {
-    config(['chat.enabled' => false, 'services.uazapi.base_url' => 'https://api.uazapi.test']);
+test('known conversation history is paged locally without scanning chats', function () {
+    config(['chat.enabled' => false]);
     $user = User::factory()->create();
     $workspace = $user->fresh()->currentWorkspace;
     $connection = connectedUazapiFixture(['workspace_id' => $workspace->id]);
     $contact = Contact::factory()->create(['workspace_id' => $workspace->id]);
-    $thread = Thread::factory()->create(['workspace_id' => $workspace->id, 'uazapi_connection_id' => $connection->id, 'contact_id' => $contact->id, 'external_chat_id' => '5527888888888@s.whatsapp.net']);
-    Http::fake(function (ClientRequest $request) use ($thread) {
-        expect($request->url())->toBe('https://api.uazapi.test/message/find')
-            ->and($request['chatid'])->toBe($thread->external_chat_id);
-        $offset = (int) ($request['offset'] ?? 0);
-        $count = $offset === 0 ? 100 : 1;
-
-        return Http::response(['messages' => array_map(fn ($index) => ['id' => 'message-'.$offset.'-'.$index, 'chatid' => $thread->external_chat_id, 'messageType' => 'text', 'text' => 'Olá'], range(1, $count))]);
-    });
+    $thread = Thread::factory()->create(['workspace_id' => $workspace->id, 'uazapi_connection_id' => $connection->id, 'contact_id' => $contact->id]);
+    foreach (range(1, 51) as $id) {
+        app(MessagePersistenceService::class)->store($thread, ['id' => 'message-'.$id, 'text' => 'Olá']);
+    }
+    Http::fake();
     $url = route('workspaces.conversations.messages', [$workspace, $thread]);
-    $this->actingAs($user)->getJson($url)->assertOk()->assertJsonCount(100, 'data')->assertJsonPath('next_offset', 100);
-    $this->getJson($url.'?offset=100')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('next_offset', null);
-    Http::assertSentCount(2);
+    $page = $this->actingAs($user)->getJson($url)->assertOk()->assertJsonCount(50, 'data');
+    $this->getJson($url.'?cursor='.urlencode($page->json('next_cursor')))->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('next_cursor', null);
+    Http::assertNothingSent();
 });
 
 test('marking a conversation read uses the provider and clears shared unread state', function () {
@@ -703,7 +705,7 @@ test('first reply opens and assigns without storing message content', function (
     Http::assertSent(fn (ClientRequest $request) => $request->url() === 'https://api.uazapi.test/send/text'
         && $request->hasHeader('token', $connection->instance_token)
         && $request['text'] === 'resposta de teste');
-    expect(DB::table('messages')->count())->toBe(0)
+    expect(DB::table('messages')->count())->toBe(1)
         ->and($thread->fresh()->assigned_to_user_id)->toBe($user->id)
         ->and($thread->fresh()->status)->toBe('in_progress');
 });

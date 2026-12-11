@@ -7,6 +7,7 @@ use App\Models\ExternalWebhookReceipt;
 use App\Models\FlowExecution;
 use App\Models\UazapiConnection;
 use App\Services\AgencyRegistrations\AccessEmailDelivery;
+use App\Services\Chat\ChatConnectionAccess;
 use App\Services\Chat\ChatMaintenance;
 use App\Services\Flows\FlowAssetCleanup;
 use App\Services\Flows\FlowMenuRuntime;
@@ -142,3 +143,5 @@ Artisan::command('flows:cleanup-assets', function () {
     $this->info('Pendências restantes: '.DB::table('flow_asset_deletions')->count());
 });
 Schedule::command('flows:cleanup-assets')->everyMinute()->withoutOverlapping();
+
+Schedule::call(fn () => app(ChatConnectionAccess::class)->schedule())->everyMinute()->name('chat-active-connections')->withoutOverlapping();
