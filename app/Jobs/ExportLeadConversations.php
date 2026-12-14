@@ -26,7 +26,7 @@ class ExportLeadConversations implements ShouldBeEncrypted, ShouldQueue
 
     public bool $failOnTimeout = true;
 
-    public function __construct(public int $workspaceId, public int $userId, public string $exportId, public array $filters)
+    public function __construct(public int $workspaceId, public int $userId, public string $exportId, public array $filters, public array $period = [])
     {
         $this->onConnection('redis')->onQueue('lead-exports');
     }
@@ -47,7 +47,7 @@ class ExportLeadConversations implements ShouldBeEncrypted, ShouldQueue
         Cache::put($key, [...$state, 'status' => 'processing'], now()->addDay());
         $path = LeadConversationExport::path($this->exportId);
         try {
-            $export->write($workspace, $this->filters, $path.'.part');
+            $export->write($workspace, $this->filters, $path.'.part', $this->period);
             if (! rename($path.'.part', $path)) {
                 throw new RuntimeException('Não foi possível finalizar a exportação.');
             }
