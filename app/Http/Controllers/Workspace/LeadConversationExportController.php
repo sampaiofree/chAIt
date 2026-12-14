@@ -25,6 +25,11 @@ class LeadConversationExportController extends Controller
     {
         $this->authorizeExport($request, $workspace);
         $data = $filters->validate($workspace, $request->all());
+        $period = $request->validate([
+            'message_from' => ['nullable', 'required_with:message_to', 'date_format:Y-m-d'],
+            'message_to' => ['nullable', 'required_with:message_from', 'date_format:Y-m-d', 'after_or_equal:message_from'],
+        ]);
+        $period = array_filter($period, fn ($value) => $value !== null);
         $userId = $request->user()->id;
         $key = LeadConversationExport::key($workspace->id, $userId);
         $lock = Cache::lock($key.':request', 15);
@@ -33,11 +38,11 @@ class LeadConversationExportController extends Controller
             $current = LeadConversationExport::state($workspace->id, $userId);
             abort_if(in_array($current['status'], ['queued', 'processing'], true), 409, 'Já existe uma exportação em andamento.');
             $id = (string) Str::uuid();
-            $state = ['id' => $id, 'status' => 'queued', 'requested_at' => now()->timestamp];
+            $state = ['id' => $id, 'status' => 'queued', 'requested_at' => now()->timestamp, 'period' => $period];
             Cache::put($key, $state, now()->addDay());
             try {
                 app(AuditLogService::class)->record($workspace, 'lead_conversations.export_requested', $request->user(), payload: ['export_id' => $id]);
-                ExportLeadConversations::dispatch($workspace->id, $userId, $id, $data);
+                ExportLeadConversations::dispatch($workspace->id, $userId, $id, $data, $period);
             } catch (Throwable $error) {
                 Cache::put($key, [...$state, 'status' => 'failed'], now()->addDay());
                 report($error);
