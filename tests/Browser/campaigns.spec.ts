@@ -93,6 +93,41 @@ for (const width of [390, 1440]) {
             .getByRole('combobox', { name: 'Fluxo', exact: true })
             .selectOption({ label: 'Acompanhamento publicado' });
         await page
+            .getByRole('button', { name: 'Selecionar etiquetas', exact: true })
+            .click();
+        const tag = page.getByRole('checkbox', {
+            name: 'Interesse IA',
+            exact: true,
+        });
+        await tag.check();
+        await page
+            .getByRole('button', { name: 'Concluir', exact: true })
+            .click();
+        await expect(page.locator('.lead-tag-chip')).toHaveText('Interesse IA');
+        await noOverflow(page);
+        await page.screenshot({
+            path: testInfo.outputPath('selected-tags.png'),
+            fullPage: true,
+        });
+        await page
+            .getByRole('button', {
+                name: 'Remover etiqueta Interesse IA',
+                exact: true,
+            })
+            .click();
+        await page
+            .getByRole('button', { name: 'Selecionar etiquetas', exact: true })
+            .click();
+        await expect(tag).not.toBeChecked();
+        await page.keyboard.press('Escape');
+        await expect(
+            page.getByRole('dialog', { name: 'Selecionar etiquetas' }),
+        ).not.toBeVisible();
+        await expect(page.locator('.lead-tag-chip')).toHaveCount(0);
+        await expect(
+            page.getByRole('combobox', { name: 'Janela de 24 horas' }),
+        ).toHaveValue('all');
+        await page
             .getByRole('button', { name: 'Contar e visualizar público' })
             .click();
         await expect(page.getByText('1 leads selecionados')).toBeVisible();

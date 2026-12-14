@@ -106,6 +106,7 @@ const filters = reactive({
     from: '',
     to: '',
     order: 'desc',
+    window_24h: 'all',
     ...props.filters,
     tag_ids: (props.filters.tag_ids || []).map(Number),
     untagged: [true, 1, '1'].includes(props.filters.untagged),
@@ -122,6 +123,7 @@ const activeFilterCount = computed(
     () =>
         Number(filters.criteria?.length || 0) +
         Number(Boolean(filters.from || filters.to)) +
+        Number(filters.window_24h !== 'all') +
         Number(Boolean(filters.tag_ids.length || filters.untagged)),
 );
 watch(creating, (open) => {
@@ -146,6 +148,7 @@ function clearFilters() {
         from: '',
         to: '',
         order: 'desc',
+        window_24h: 'all',
     });
     search();
 }

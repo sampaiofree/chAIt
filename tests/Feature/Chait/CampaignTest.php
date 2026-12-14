@@ -67,6 +67,44 @@ test('campaign freezes its audience in one snapshot and confirmation is idempote
     expect(fn () => campaignConfirm($f, ['name' => 'Outro']))->toThrow(HttpException::class);
 });
 
+test('campaign audience filters the inbound 24h window at the exact boundary', function (string $window, array $indexes) {
+    $f = campaignFixture(5);
+    foreach ([now()->subHours(24)->addSecond(), now()->subHours(24), now()->subHours(25), null] as $i => $inbound) {
+        $f['contacts'][$i]->threads()->update(['last_inbound_at' => $inbound, 'last_message_at' => now(), 'last_message_direction' => 'outbound']);
+    }
+    $f['contacts'][4]->threads()->delete();
+    // A thread in another workspace must not open this lead's window.
+    $foreign = campaignFixture(1);
+    $foreign['contacts'][0]->threads()->update(['contact_id' => $f['contacts'][3]->id, 'last_inbound_at' => now()]);
+    $filters = ['window_24h' => $window];
+    $ids = collect($indexes)->map(fn ($i) => $f['contacts'][$i]->id)->all();
+    $this->actingAs($f['user'])->postJson(route('workspaces.campaigns.preview', $f['workspace']), ['filters' => $filters])
+        ->assertOk()->assertJsonPath('leads.total', count($ids));
+    $campaign = campaignConfirm($f, ['filters' => $filters, 'confirm_all' => $window === 'all']);
+    expect($campaign->filters['window_24h'])->toBe($window)
+        ->and($campaign->leads()->orderBy('lead_id')->pluck('lead_id')->all())->toBe($ids);
+})->with([
+    'all' => ['all', [0, 1, 2, 3, 4]],
+    'inside' => ['active', [0]],
+    'outside' => ['inactive', [1, 2, 3, 4]],
+]);
+
+test('campaign rechecks the 24h window before starting a recipient', function () {
+    $f = campaignFixture(1);
+    $f['contacts'][0]->threads()->update(['last_inbound_at' => now()->subHours(24)->addSecond()]);
+    $campaign = campaignConfirm($f, ['filters' => ['window_24h' => 'active'], 'confirm_all' => false]);
+    $this->travelTo(now()->addSecond());
+    campaignRun($f);
+    expect(FlowExecution::count())->toBe(0)
+        ->and($campaign->leads()->sole()->reason_code)->toBe('filters_changed');
+});
+
+test('campaign rejects invalid 24h window filters', function ($value) {
+    $f = campaignFixture();
+    $this->actingAs($f['user'])->postJson(route('workspaces.campaigns.preview', $f['workspace']), ['filters' => ['window_24h' => $value]])
+        ->assertUnprocessable()->assertJsonValidationErrors('window_24h');
+})->with(['invalid' => ['invalid'], 'array' => [['active']]]);
+
 test('campaign starts exactly once per recipient and persists the randomized interval', function () {
     $f = campaignFixture();
     $c = campaignConfirm($f);

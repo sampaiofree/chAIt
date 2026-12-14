@@ -18,6 +18,7 @@ class LeadFilterService
             'version' => 'sometimes|integer|in:1', 'search' => 'nullable|string|max:255',
             'tag_ids' => 'sometimes|array|max:50', 'tag_ids.*' => ['integer', Rule::exists('tags', 'id')->where('workspace_id', $workspace->id)],
             'tag_mode' => 'nullable|in:and,or', 'untagged' => 'nullable|boolean',
+            'window_24h' => 'sometimes|in:all,active,inactive',
             'from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d|after_or_equal:from', 'order' => 'nullable|in:asc,desc',
             'combine' => 'sometimes|in:and,or', 'criteria' => 'sometimes|array|max:50',
             'criteria.*' => 'array:field,operator,value,field_id',
@@ -59,6 +60,11 @@ class LeadFilterService
     public function query(Workspace $workspace, array $data): Builder
     {
         $q = Contact::where('workspace_id', $workspace->id);
+        if (in_array($data['window_24h'] ?? 'all', ['active', 'inactive'], true)) {
+            $method = $data['window_24h'] === 'active' ? 'whereHas' : 'whereDoesntHave';
+            $q->$method('threads', fn ($q) => $q->where('workspace_id', $workspace->id)
+                ->where('last_inbound_at', '>', now()->utc()->subHours(24)));
+        }
         if ($search = trim($data['search'] ?? '')) {
             $q->where(function ($q) use ($search) {
                 $q->where('display_name', 'ilike', '%'.$search.'%');

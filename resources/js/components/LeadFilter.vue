@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import LeadTagPicker from '@/components/LeadTagPicker.vue';
 import AppButton from '@/components/AppButton.vue';
 import { Input } from '@/components/ui/input';
@@ -8,6 +9,10 @@ import type {
     LeadCriterion,
 } from '@/lib/leadFilters';
 const model = defineModel<LeadFilters>({ required: true });
+const window24h = computed({
+    get: () => model.value.window_24h ?? 'all',
+    set: (value) => (model.value.window_24h = value),
+});
 defineProps<{ catalog: LeadFilterCatalog; showSearch?: boolean }>();
 const names: Record<string, string> = {
     tag: 'Etiqueta',
@@ -47,6 +52,17 @@ function add() {
         <label v-if="showSearch"
             >Buscar nome ou telefone<Input v-model="model.search" type="search"
         /></label>
+        <label
+            >Janela de 24 horas<select v-model="window24h">
+                <option value="all">Todos os leads</option>
+                <option value="active">Dentro da janela de 24 horas</option>
+                <option value="inactive">Fora da janela de 24 horas</option>
+            </select>
+            <small
+                >Considera a última mensagem recebida do lead. Leads sem
+                mensagens recebidas ficam fora da janela.</small
+            >
+        </label>
         <div class="tag-filter">
             <span>Etiquetas</span
             ><LeadTagPicker v-model="model.tag_ids" :tags="catalog.tags" />
