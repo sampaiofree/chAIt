@@ -17,6 +17,7 @@ use App\Http\Controllers\Workspace\FlowAssistantController;
 use App\Http\Controllers\Workspace\FlowController;
 use App\Http\Controllers\Workspace\FlowTransportController;
 use App\Http\Controllers\Workspace\LeadController;
+use App\Http\Controllers\Workspace\LeadConversationExportController;
 use App\Http\Controllers\Workspace\SequenceController;
 use App\Http\Controllers\Workspace\UazapiChatController;
 use App\Http\Middleware\EnsureAgencyAdmin;
@@ -144,6 +145,9 @@ Route::middleware(['auth', 'verified', RequireConnectedChat::class])->group(func
     });
     Route::get('workspaces/{workspace}/leads', [LeadController::class, 'index'])->name('workspaces.leads.index');
     Route::post('workspaces/{workspace}/leads', [LeadController::class, 'store'])->name('workspaces.leads.store');
+    Route::post('workspaces/{workspace}/leads/exports', [LeadConversationExportController::class, 'store'])->middleware('throttle:3,1')->name('workspaces.leads.exports.store');
+    Route::get('workspaces/{workspace}/leads/exports', [LeadConversationExportController::class, 'show'])->name('workspaces.leads.exports.show');
+    Route::get('workspaces/{workspace}/leads/exports/{export}/download', [LeadConversationExportController::class, 'download'])->whereUuid('export')->name('workspaces.leads.exports.download');
     Route::get('workspaces/{workspace}/leads/{lead}', [LeadController::class, 'show'])->name('workspaces.leads.show');
     Route::delete('workspaces/{workspace}/leads/{lead}', [LeadController::class, 'destroy'])->name('workspaces.leads.destroy');
     Route::post('workspaces/{workspace}/conversations/leads/{lead}/open', [LeadController::class, 'openConversation'])->name('workspaces.leads.conversation');
