@@ -1,4 +1,11 @@
 <script setup lang="ts">
+import { usePrivacy } from '@/composables/usePrivacy';
+import PrivatePhone from '@/components/PrivatePhone.vue';
+const {
+    phone: privatePhone,
+    name: privateName,
+    enabled: privacyEnabled,
+} = usePrivacy();
 import AppNotice from '@/components/AppNotice.vue';
 import AppFieldHelp from '@/components/AppFieldHelp.vue';
 import { useForm, Link, Head, router } from '@inertiajs/vue3';
@@ -115,13 +122,17 @@ function save() {
                     class="lead-avatar lead-avatar-large"
                     aria-hidden="true"
                     >{{
-                        (lead.display_name || '?').charAt(0).toUpperCase()
+                        (privateName(lead.display_name, '') || '?')
+                            .charAt(0)
+                            .toUpperCase()
                     }}</span
                 >
                 <div>
-                    <h1>{{ lead.display_name || 'Sem nome' }}</h1>
+                    <h1>
+                        {{ privateName(lead.display_name, '') || 'Sem nome' }}
+                    </h1>
                     <p>
-                        {{ lead.phone || 'WhatsApp não informado' }}
+                        <PrivatePhone :value="lead.phone" />
                     </p>
                 </div>
             </div>
@@ -152,7 +163,11 @@ function save() {
                         }}
                     </AppFieldHelp></template
                 >
-                <AppNotice v-if="conversationError" :key="conversationError" variant="error">
+                <AppNotice
+                    v-if="conversationError"
+                    :key="conversationError"
+                    variant="error"
+                >
                     {{ conversationError }}
                 </AppNotice>
             </div>
@@ -179,7 +194,13 @@ function save() {
                                 <label for="lead-name">Nome</label
                                 ><Input
                                     id="lead-name"
-                                    v-model="form.display_name"
+                                    :model-value="
+                                        privateName(form.display_name, '')
+                                    "
+                                    :readonly="privacyEnabled"
+                                    @update:model-value="
+                                        form.display_name = String($event)
+                                    "
                                     autocomplete="name"
                                     :aria-invalid="
                                         Boolean(form.errors.display_name)
@@ -197,7 +218,7 @@ function save() {
                                 <label for="lead-phone">WhatsApp</label
                                 ><Input
                                     id="lead-phone"
-                                    :model-value="lead.phone || ''"
+                                    :model-value="privatePhone(lead.phone, '')"
                                     readonly
                                 />
                                 <AppFieldHelp label="Ajuda">

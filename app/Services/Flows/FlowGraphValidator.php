@@ -323,7 +323,7 @@ class FlowGraphValidator
                 if (trim(ContactTemplate::display($data['ai_prompt'] ?? '')) === '') {
                     $this->invalid("graph.nodes.{$id}.ai_prompt", 'Preencha as instruções da IA.');
                 }
-                if (! in_array($data['ai_model'] ?? '', ['gpt-6-luna', 'gpt-6.1-sol', 'gpt-6-astra'], true)) {
+                if (! in_array($data['ai_model'] ?? '', ['gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.3-astra', 'gpt-6.1-sol', 'gpt-6-astra'], true)) {
                     $this->invalid("graph.nodes.{$id}.ai_model", 'Selecione o modelo da IA.');
                 }
                 if (! isset($data['ai_inactivity_seconds'])) {

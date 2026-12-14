@@ -1,4 +1,11 @@
 <script setup lang="ts">
+import { usePrivacy } from '@/composables/usePrivacy';
+import PrivatePhone from '@/components/PrivatePhone.vue';
+const {
+    phone: privatePhone,
+    name: privateName,
+    enabled: privacyEnabled,
+} = usePrivacy();
 import { providerFetch } from '@/lib/providerFetch';
 import AppNotice from '@/components/AppNotice.vue';
 import AppLoading from '@/components/AppLoading.vue';
@@ -2520,6 +2527,7 @@ onUnmounted(() => {
                     <label class="search"
                         ><Search :size="16" aria-hidden="true" /><Input
                             v-model="search"
+                            :type="privacyEnabled ? 'password' : 'text'"
                             class="h-full rounded-none border-0 bg-transparent px-0 shadow-none focus-visible:border-0 focus-visible:ring-0 dark:bg-transparent"
                             aria-label="Buscar por nome ou telefone"
                             placeholder="Buscar conversas"
@@ -2561,7 +2569,10 @@ onUnmounted(() => {
                         @click="choose(thread)"
                     >
                         <span v-avatar="thread" class="avatar"
-                            >{{ initials(thread.contact.display_name)
+                            >{{
+                                initials(
+                                    privateName(thread.contact.display_name),
+                                )
                             }}<img
                                 v-if="messageAvatar(thread)"
                                 :src="messageAvatar(thread)!"
@@ -2579,8 +2590,11 @@ onUnmounted(() => {
                         <span class="thread-main"
                             ><span class="thread-top"
                                 ><b>{{
-                                    thread.contact.display_name ||
-                                    thread.contact.phone ||
+                                    privateName(
+                                        thread.contact.display_name,
+                                        '',
+                                    ) ||
+                                    privatePhone(thread.contact.phone, '') ||
                                     'Contato sem nome'
                                 }}</b
                                 ><span class="thread-time"
@@ -2650,7 +2664,10 @@ onUnmounted(() => {
                         >
                             <ArrowLeft :size="20" /></button
                         ><span class="avatar mini">
-                            {{ initials(selected.contact.display_name)
+                            {{
+                                initials(
+                                    privateName(selected.contact.display_name),
+                                )
                             }}<img
                                 v-if="messageAvatar(selected)"
                                 :src="messageAvatar(selected)!"
@@ -2660,10 +2677,14 @@ onUnmounted(() => {
                         </span>
                         <div class="title">
                             <b>{{
-                                selected.contact.display_name ||
-                                selected.contact.phone
+                                privateName(
+                                    selected.contact.display_name,
+                                    '',
+                                ) || privatePhone(selected.contact.phone, '')
                             }}</b
-                            ><small>{{ selected.contact.phone }}</small>
+                            ><small
+                                ><PrivatePhone :value="selected.contact.phone"
+                            /></small>
                             <small class="service-state"
                                 >{{ humanStatus }} ·
                                 {{
@@ -3157,16 +3178,22 @@ onUnmounted(() => {
                 </header>
                 <div class="identity">
                     <span class="avatar big"
-                        >{{ initials(selected.contact.display_name)
+                        >{{
+                            initials(
+                                privateName(selected.contact.display_name),
+                            )
                         }}<img
                             v-if="messageAvatar(selected)"
                             :src="messageAvatar(selected)!"
                             alt=""
                             @error="avatarError(selected)" /></span
                     ><b>{{
-                        selected.contact.display_name || 'Contato sem nome'
+                        privateName(selected.contact.display_name, '') ||
+                        'Contato sem nome'
                     }}</b
-                    ><small>{{ selected.contact.phone }}</small>
+                    ><small
+                        ><PrivatePhone :value="selected.contact.phone"
+                    /></small>
                 </div>
                 <section
                     class="service-controls"
@@ -3241,7 +3268,14 @@ onUnmounted(() => {
                 </section>
                 <form class="profile-form" @submit.prevent="saveContact">
                     <label
-                        >Nome<Input v-model="contactForm.display_name" /></label
+                        >Nome<Input
+                            :model-value="
+                                privateName(contactForm.display_name, '')
+                            "
+                            :readonly="privacyEnabled"
+                            @update:model-value="
+                                contactForm.display_name = String($event)
+                            " /></label
                     ><label
                         >E-mail<Input
                             v-model="contactForm.email"

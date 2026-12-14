@@ -1,4 +1,11 @@
 <script setup lang="ts">
+import { usePrivacy } from '@/composables/usePrivacy';
+import PrivatePhone from '@/components/PrivatePhone.vue';
+const {
+    phone: privatePhone,
+    name: privateName,
+    enabled: privacyEnabled,
+} = usePrivacy();
 import AppNotice from '@/components/AppNotice.vue';
 import { router, Link, useForm, Head } from '@inertiajs/vue3';
 import { computed, reactive, ref, watch } from 'vue';
@@ -30,7 +37,7 @@ async function deleteLead(lead: any) {
     deletingId.value = lead.id;
     deleteError.value = '';
     const approved = await confirm(
-        `Excluir ${lead.display_name || 'Sem nome'} (${lead.phone || 'sem WhatsApp'})? O cadastro, as conversas e todas as automações serão removidos. Se voltar a conversar, será um novo lead. Esta ação não pode ser desfeita.`,
+        `Excluir ${privateName(lead.display_name)} (${privatePhone(lead.phone, 'sem WhatsApp')})? O cadastro, as conversas e todas as automações serão removidos. Se voltar a conversar, será um novo lead. Esta ação não pode ser desfeita.`,
         'Excluir lead',
         'danger',
     );
@@ -43,13 +50,24 @@ async function deleteLead(lead: any) {
         onSuccess: () => {
             try {
                 for (const key of Object.keys(sessionStorage)) {
-                    if (!key.startsWith('chait-draft-contact:') || key.split(':')[2] !== String(props.workspace.id) || sessionStorage.getItem(key) !== String(lead.id)) continue;
-                    sessionStorage.removeItem(key.replace('chait-draft-contact:', 'chait-draft:'));
+                    if (
+                        !key.startsWith('chait-draft-contact:') ||
+                        key.split(':')[2] !== String(props.workspace.id) ||
+                        sessionStorage.getItem(key) !== String(lead.id)
+                    )
+                        continue;
+                    sessionStorage.removeItem(
+                        key.replace('chait-draft-contact:', 'chait-draft:'),
+                    );
                     const [, userId, workspaceId, threadId] = key.split(':');
-                    sessionStorage.removeItem(`chait-navigation:${userId}:${workspaceId}:scroll:${threadId}`);
+                    sessionStorage.removeItem(
+                        `chait-navigation:${userId}:${workspaceId}:scroll:${threadId}`,
+                    );
                     sessionStorage.removeItem(key);
                 }
-            } catch { /* Deletion remains available without browser storage. */ }
+            } catch {
+                /* Deletion remains available without browser storage. */
+            }
             void clearChatCache();
             if (!props.leads.data.length && props.leads.current_page > 1) {
                 router.get(
@@ -156,7 +174,7 @@ function search() {
                 <div class="lead-search">
                     <Search :size="16" aria-hidden="true" /><Input
                         v-model="filters.search"
-                        type="search"
+                        :type="privacyEnabled ? 'password' : 'search'"
                         placeholder="Buscar por nome ou WhatsApp"
                         aria-label="Buscar leads"
                     />
@@ -258,13 +276,17 @@ function search() {
             >
                 <Link :href="`${root}/${lead.id}`" class="leads-identity">
                     <span class="lead-avatar" aria-hidden="true">{{
-                        (lead.display_name || '?').charAt(0).toUpperCase()
+                        (privateName(lead.display_name, '') || '?')
+                            .charAt(0)
+                            .toUpperCase()
                     }}</span>
                     <div>
-                        <strong>{{ lead.display_name || 'Sem nome' }}</strong
-                        ><span class="lead-phone">{{
-                            lead.phone || 'WhatsApp não informado'
-                        }}</span>
+                        <strong>{{
+                            privateName(lead.display_name, '') || 'Sem nome'
+                        }}</strong
+                        ><span class="lead-phone"
+                            ><PrivatePhone :value="lead.phone"
+                        /></span>
                     </div>
                 </Link>
                 <div class="lead-tags">
@@ -299,7 +321,7 @@ function search() {
                         variant="ghost"
                         class="text-destructive hover:bg-[var(--danger-soft)] hover:text-destructive"
                         :disabled="deletingId !== null"
-                        :aria-label="`Excluir lead ${lead.display_name || lead.phone}`"
+                        :aria-label="`Excluir lead ${privateName(lead.display_name, '') || privatePhone(lead.phone)}`"
                         @click="deleteLead(lead)"
                         >Excluir</AppButton
                     >
@@ -392,11 +414,14 @@ function search() {
                             v-model="form[key]"
                             :disabled="form.processing"
                             :type="
-                                key === 'email'
-                                    ? 'email'
-                                    : key === 'phone'
-                                      ? 'tel'
-                                      : 'text'
+                                privacyEnabled &&
+                                (key === 'phone' || key === 'display_name')
+                                    ? 'password'
+                                    : key === 'email'
+                                      ? 'email'
+                                      : key === 'phone'
+                                        ? 'tel'
+                                        : 'text'
                             "
                             :required="key === 'phone'"
                             :placeholder="

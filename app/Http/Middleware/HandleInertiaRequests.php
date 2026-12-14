@@ -50,6 +50,7 @@ class HandleInertiaRequests extends Middleware
             'isAgencyAdmin' => $request->user()?->isAgencyAdmin() ?? false,
             'chatRealtime' => ['enabled' => config('chat.enabled'), 'key' => config('broadcasting.connections.reverb.key'), 'host' => config('broadcasting.connections.reverb.options.host'), 'port' => config('broadcasting.connections.reverb.options.port'), 'scheme' => config('broadcasting.connections.reverb.options.scheme')],
             'appearance' => $request->user()?->appearance ?? 'system',
+            'hidePhoneNumbers' => $request->user()?->hide_phone_numbers ?? false,
             'auth' => [
                 'user' => $request->user()?->loadMissing('currentWorkspace'),
             ],

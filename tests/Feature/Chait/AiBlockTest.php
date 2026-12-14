@@ -1405,3 +1405,14 @@ test('non audio AI media never activates recording and still restarts composing'
     expect(Http::recorded(fn ($request) => ($request['presence'] ?? null) === 'composing'))->toHaveCount(2);
     expect(Http::recorded(fn ($request) => str_ends_with($request->url(), '/send/media')))->toHaveCount(1);
 });
+
+it('accepts current and previously saved AI model identifiers', function (string $model) {
+    $graph = app(FlowGraphValidator::class)->validate(aiGraph(['ai_model' => $model]));
+
+    expect($graph['nodes'][1]['data']['ai_model'])->toBe($model);
+})->with(['gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.3-astra', 'gpt-6.1-sol', 'gpt-6-astra']);
+
+it('rejects unsupported AI model identifiers', function () {
+    expect(fn () => app(FlowGraphValidator::class)->validate(aiGraph(['ai_model' => 'unsupported-model'])))
+        ->toThrow(ValidationException::class);
+});

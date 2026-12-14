@@ -25,7 +25,7 @@ use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Str;
 use Laravel\Fortify\TwoFactorAuthenticatable;
 
-#[Fillable(['name', 'email', 'phone', 'password', 'current_workspace_id', 'appearance'])]
+#[Fillable(['name', 'email', 'phone', 'password', 'current_workspace_id', 'appearance', 'hide_phone_numbers'])]
 #[Hidden(['password', 'two_factor_secret', 'two_factor_recovery_codes', 'remember_token'])]
 class User extends Authenticatable
 {
@@ -99,6 +99,7 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'hide_phone_numbers' => 'boolean',
             'must_change_password' => 'boolean',
             'two_factor_confirmed_at' => 'datetime',
         ];

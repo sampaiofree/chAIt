@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { usePrivacy } from '@/composables/usePrivacy';
+const { phone: privatePhone } = usePrivacy();
 import { providerFetch } from '@/lib/providerFetch';
 import AppNotice from '@/components/AppNotice.vue';
 import { openChatRealtime } from '@/lib/chatRealtime';
@@ -251,7 +253,7 @@ onUnmounted(() => {
                     <div>
                         <small>Número</small
                         ><strong>{{
-                            connection?.phone || 'Não disponível'
+                            privatePhone(connection?.phone, 'Não disponível')
                         }}</strong>
                     </div>
                     <div>

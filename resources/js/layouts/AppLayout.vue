@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { router, usePage } from '@inertiajs/vue3';
 import AppLoading from '@/components/AppLoading.vue';
+import { usePrivacy } from '@/composables/usePrivacy';
+import { EyeOff } from '@lucide/vue';
 import { PanelLeft, ChevronRight } from '@lucide/vue';
 import AppBrand from '@/components/AppBrand.vue';
 import AppNavigation from '@/components/AppNavigation.vue';
@@ -22,6 +24,12 @@ import {
     TooltipTrigger,
 } from '@/components/ui/tooltip';
 
+const {
+    enabled: privacyEnabled,
+    saving: privacySaving,
+    error: privacyError,
+    setEnabled: setPrivacy,
+} = usePrivacy();
 const page = usePage<any>();
 const navigating = ref(false);
 let pendingVisit: object | undefined;
@@ -136,6 +144,28 @@ onBeforeUnmount(() => {
                         class="topbar-workspace"
                         >{{ page.props.currentWorkspace?.name }}</span
                     >
+                    <Button
+                        class="privacy-shortcut"
+                        variant="ghost"
+                        size="icon"
+                        :aria-pressed="privacyEnabled"
+                        :disabled="privacySaving"
+                        :aria-label="
+                            privacyEnabled
+                                ? 'Mostrar números de WhatsApp'
+                                : 'Ocultar números de WhatsApp'
+                        "
+                        :title="
+                            privacyEnabled
+                                ? 'Mostrar números de WhatsApp'
+                                : 'Ocultar números de WhatsApp'
+                        "
+                        @click="setPrivacy(!privacyEnabled)"
+                        ><EyeOff :size="20"
+                    /></Button>
+                    <span v-if="privacyError" role="alert">{{
+                        privacyError
+                    }}</span>
                 </header>
                 <div class="app-content">
                     <div class="app-page" :aria-busy="navigating"><slot /></div>
@@ -187,6 +217,14 @@ onBeforeUnmount(() => {
     padding: 0 var(--page-gutter);
     border-bottom: 1px solid var(--border);
     background: var(--card);
+}
+.privacy-shortcut {
+    margin-left: auto;
+    flex: none;
+}
+.privacy-shortcut[aria-pressed='true'] {
+    color: var(--primary);
+    background: var(--accent);
 }
 .topbar-divider {
     height: 20px;

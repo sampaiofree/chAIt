@@ -3,6 +3,7 @@
 use App\Http\Controllers\Settings\AppearanceController;
 use App\Http\Controllers\Settings\ContactDataController;
 use App\Http\Controllers\Settings\OpenAiController;
+use App\Http\Controllers\Settings\PrivacyController;
 use App\Http\Controllers\Settings\ProfileController;
 use App\Http\Controllers\Settings\SecurityController;
 use App\Http\Controllers\Settings\TeamController;
@@ -16,6 +17,8 @@ Route::middleware(['auth'])->group(function () {
 
     Route::get('settings/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('settings/profile', [ProfileController::class, 'update'])->name('profile.update');
+    Route::patch('settings/privacy', PrivacyController::class)->name('privacy.update');
+    Route::inertia('settings/privacy', 'settings/privacy')->name('privacy.edit');
     Route::patch('settings/appearance', AppearanceController::class)->name('appearance.update');
 });
 

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { usePrivacy } from '@/composables/usePrivacy';
+const { enabled } = usePrivacy();
 import { Input } from '@/components/ui/input';
 
 defineProps<{ modelValue: string | null }>();
@@ -14,7 +16,7 @@ function update(event: Event) {
 <template>
     <Input
         :model-value="modelValue"
-        type="tel"
+        :type="enabled ? 'password' : 'tel'"
         inputmode="numeric"
         autocomplete="tel"
         pattern="[0-9]{1,15}"

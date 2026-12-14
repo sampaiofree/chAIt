@@ -157,7 +157,7 @@ type FlowData = FlowMenuData & {
     ai_load_history?: boolean;
     ai_outputs?: { id: string; label: string; instruction: string }[];
     ai_prompt?: ContactTemplate;
-    ai_model?: 'gpt-6-luna' | 'gpt-6.1-sol' | 'gpt-6-astra';
+    ai_model?: 'gpt-6.2-sol' | 'gpt-6.1-terra' | 'gpt-6-luna' | 'gpt-6.3-astra' | 'gpt-6.1-sol' | 'gpt-6-astra';
     ai_grouping_seconds?: number;
     ai_inactivity_seconds?: number;
     ai_expiry_action?: 'end' | 'human';
@@ -2736,13 +2736,16 @@ onBeforeUnmount(() =>
                                             v-model="selected.data.ai_model"
                                             @change="markDirty"
                                         >
+                                            <option value="gpt-6.2-sol">GPT-6.2 Sol</option>
+                                            <option value="gpt-6.1-terra">GPT-6.1 Terra</option>
+                                            <option value="gpt-6.3-astra">GPT-6.3 Astra</option>
                                             <option value="gpt-6-luna">
                                                 GPT-6 Luna
                                             </option>
-                                            <option value="gpt-6.1-sol">
+                                            <option v-if="selected.data.ai_model === 'gpt-6.1-sol'" value="gpt-6.1-sol">
                                                 GPT-6.1 Sol
                                             </option>
-                                            <option value="gpt-6-astra">
+                                            <option v-if="selected.data.ai_model === 'gpt-6-astra'" value="gpt-6-astra">
                                                 GPT-6 Astra
                                             </option>
                                         </AppSelect>

@@ -102,7 +102,7 @@ class FlowCapabilities
             'nodes.*.data.reply_grouping_seconds' => ['sometimes', 'integer', 'between:1,90'],
             'nodes.*.data.ai_load_history' => ['sometimes', 'boolean:strict'],
             'nodes.*.data.ai_prompt' => ['nullable', 'string', 'max:20000'],
-            'nodes.*.data.ai_model' => ['nullable', 'in:gpt-6-luna,gpt-6.1-sol,gpt-6-astra'],
+            'nodes.*.data.ai_model' => ['nullable', 'in:gpt-6.2-sol,gpt-6.1-terra,gpt-6-luna,gpt-6.3-astra,gpt-6.1-sol,gpt-6-astra'],
             'nodes.*.data.ai_inactivity_seconds' => ['nullable', 'integer', 'between:300,604800'],
             'nodes.*.data.ai_expiry_action' => ['nullable', 'in:end,human'],
             'nodes.*.data.ai_max_messages' => ['nullable', 'integer', 'between:1,200'],

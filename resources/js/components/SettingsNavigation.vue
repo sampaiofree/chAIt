@@ -28,6 +28,7 @@ const items = computed(() => [
     { key: 'profile', label: 'Perfil' },
     { key: 'security', label: 'Segurança' },
     { key: 'appearance', label: 'Aparência' },
+    { key: 'privacy', label: 'Privacidade' },
     ...(page.props.isAdmin
         ? [
               { key: 'workspace', label: 'Workspace' },

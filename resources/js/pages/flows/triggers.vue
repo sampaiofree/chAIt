@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { usePrivacy } from '@/composables/usePrivacy';
+const { phone: privatePhone } = usePrivacy();
 import AppNotice from '@/components/AppNotice.vue';
 import AutomationNavigation from '@/components/AutomationNavigation.vue';
 import AppIconButton from '@/components/AppIconButton.vue';
@@ -104,7 +106,8 @@ async function save() {
         <header>
             <Link :href="`/workspaces/${workspace.id}/flows`">‹ Fluxos</Link
             ><small
-                >{{ workspace.name }} · {{ connection.phone || 'WhatsApp' }} ·
+                >{{ workspace.name }} ·
+                {{ privatePhone(connection.phone, 'WhatsApp') }} ·
                 {{ connection.status }}</small
             >
             <h1>Gatilhos de entrada</h1>
@@ -228,7 +231,14 @@ async function save() {
             </AppButton>
         </section>
         <footer>
-            <AppNotice v-if="notice" :key="notice" :variant="notice === 'Configurações salvas.' ? 'success' : 'error'">{{ notice }}</AppNotice>
+            <AppNotice
+                v-if="notice"
+                :key="notice"
+                :variant="
+                    notice === 'Configurações salvas.' ? 'success' : 'error'
+                "
+                >{{ notice }}</AppNotice
+            >
             <AppButton :disabled="busy" @click="save" variant="primary">
                 {{ busy ? 'Salvando…' : 'Salvar gatilhos' }}
             </AppButton>
