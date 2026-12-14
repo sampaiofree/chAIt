@@ -4,13 +4,10 @@ namespace App\Http\Controllers\Workspace;
 
 use App\Http\Controllers\Controller;
 use App\Models\Campaign;
-use App\Models\Contact;
 use App\Models\Workspace;
-use App\Services\AuditLogService;
 use App\Services\Campaigns\CampaignService;
 use App\Services\Contacts\LeadFilterService;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 
 class CampaignController extends Controller
@@ -59,19 +56,5 @@ class CampaignController extends Controller
         $service->control($workspace, $r->user(), $campaign, $action);
 
         return $action === 'delete' ? redirect()->route('workspaces.campaigns.index', $workspace) : back();
-    }
-
-    public function authorization(Request $r, Workspace $workspace, Contact $lead, CampaignService $service)
-    {
-        $service->authorize($r->user(), $workspace);
-        abort_unless($lead->workspace_id === $workspace->id, 404);
-        $data = $r->validate(['authorized' => 'required|boolean', 'source' => 'required_if:authorized,true|nullable|string|max:255']);
-        DB::transaction(function () use ($lead, $data, $r, $workspace) {
-            $contact = Contact::whereKey($lead->id)->lockForUpdate()->firstOrFail();
-            app(AuditLogService::class)->record($workspace, 'campaign.authorization', $r->user(), $contact, payload: $data);
-            $contact->update($data['authorized'] ? ['campaign_authorized_at' => now(), 'campaign_authorization_source' => $data['source'], 'campaign_opted_out_at' => null] : ['campaign_opted_out_at' => now()]);
-        });
-
-        return back();
     }
 }

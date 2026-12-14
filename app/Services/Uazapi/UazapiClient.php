@@ -242,7 +242,7 @@ class UazapiClient
         $executionId = app(TransportContext::class)->executionId;
         if ($executionId) {
             $execution = FlowExecution::find($executionId);
-            abort_if($execution && ! app(CampaignEligibility::class)->canSend($execution), 409, 'Autorização da campanha revogada.');
+            abort_if($execution && ! app(CampaignEligibility::class)->canSend($execution), 409, 'Destino da campanha inválido.');
         }
         $intent['messageTimestamp'] ??= now()->getTimestampMs();
         $persistence = app(MessagePersistenceService::class);

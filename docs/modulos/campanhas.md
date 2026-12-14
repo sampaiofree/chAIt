@@ -6,7 +6,7 @@ Implementação local de 14/12/2026, baseada em `campanhas-chait.md` v0.1. UAZAP
 
 O administrador decidiu **impedir edição, desativação e exclusão do fluxo enquanto houver campanha ativa que o utilize**. Isso inclui campanhas agendadas, na fila, aguardando horário, bloqueadas e pausadas. Conclusão, cancelamento ou exclusão liberam o bloqueio, desde que não exista outra campanha ativa usando o mesmo fluxo.
 
-A campanha guarda a versão publicada na confirmação e o executor continua utilizando seu contrato existente. Como o fluxo selecionado não pode ser alterado durante a campanha, não há divergência de versões entre destinatários. A regra protege o fluxo selecionado; dependências de “Ir para Fluxo” continuam seguindo o contrato existente de resolução da versão publicada do destino. A origem de campanha acompanha os saltos para manter a verificação de autorização.
+A campanha guarda a versão publicada na confirmação e o executor continua utilizando seu contrato existente. Como o fluxo selecionado não pode ser alterado durante a campanha, não há divergência de versões entre destinatários. A regra protege o fluxo selecionado; dependências de “Ir para Fluxo” continuam seguindo o contrato existente de resolução da versão publicada do destino. A origem de campanha acompanha os saltos para manter a validação do destino.
 
 ## Comportamento
 
@@ -39,15 +39,15 @@ Os filtros existentes de pesquisa, combinação de etiquetas, ausência de etiqu
 
 Os filtros adicionais são combinados por E com os filtros básicos. O catálogo só expõe campos personalizados de texto, tipo atualmente suportado pelo CRM. Não há consulta de histórico remoto para filtrar leads. A consulta sempre inclui workspace, com IDs do catálogo validados no servidor. Listagem, contagem, prévia, captura e revalidação usam o mesmo compilador de consultas.
 
-O público inclui todos os contatos correspondentes aos filtros. Autorização, destino, pausas e execução ativa são verificados na admissão; portanto o total selecionado pode ser maior que o total iniciado. Motivos ficam visíveis por destinatário.
+O público inclui todos os contatos correspondentes aos filtros. Destino, pausas e execução ativa são verificados na admissão; portanto o total selecionado pode ser maior que o total iniciado. Motivos ficam visíveis por destinatário.
 
-## Autorização e envio
+## Seleção dos leads e envio
 
-A ficha do lead permite ao administrador registrar a autorização e sua origem/referência. Contatos existentes começam sem autorização. Ter telefone não autoriza comunicação. Desmarcar autorização registra descadastro. Alterações são auditadas com o usuário responsável.
+Identificar os leads aptos a receber a campanha é responsabilidade manual do usuário. Autorização registrada e descadastro não são critérios de bloqueio do sistema; o formulário de autorização foi removido da ficha do lead.
 
-A admissão requer autorização registrada, ausência de descadastro e destino individual válido. São respeitadas as pausas do motor e o atendimento humano. A opção de interromper fluxo ativo vem desligada; quando ligada, usa `FlowRuntime::finish` para encerrar a execução anterior e cancelar suas continuidades.
+A admissão requer destino individual válido. São respeitadas as pausas do motor e o atendimento humano. A opção de interromper fluxo ativo vem desligada; quando ligada, usa `FlowRuntime::finish` para encerrar a execução anterior e cancelar suas continuidades.
 
-A autorização é revalidada no runtime e no transporte central, incluindo operações de envio em fila e fluxos iniciados pela campanha que avançaram por “Ir para Fluxo”. Revogar autorização impede novos envios; não desfaz mensagens já comprometidas com o provedor. O limitador global e a reconciliação de envio ambíguo são os existentes na integração UAZAPI. Campanhas não fazem chamadas de envio ao provedor.
+O destino é revalidado no runtime e no transporte central, incluindo operações de envio em fila e fluxos iniciados pela campanha que avançaram por “Ir para Fluxo”. O limitador global e a reconciliação de envio ambíguo são os existentes na integração UAZAPI. Campanhas não fazem chamadas de envio ao provedor.
 
 ## Persistência, concorrência e recuperação
 
@@ -66,7 +66,7 @@ A autorização é revalidada no runtime e no transporte central, incluindo oper
 1. Executar a migração `2026_12_14_000001_create_campaigns.php`.
 2. Manter Laravel Scheduler ativo (`schedule:work` no desenvolvimento ou a configuração de cron do Laravel no servidor) e workers/Horizon consumindo `automations` e as filas do executor existente.
 3. O comando `php artisan campaigns:tick`, agendado a cada segundo, encaminha um job único por workspace elegível. Um tick isolado serve para diagnóstico; não é um daemon.
-4. Homologar com número de teste autorizado: autorização/revogação, limites globais, reconciliação de envio ambíguo, conexão e mídia. Não foi feito envio real nesta implementação.
+4. Homologar com número de teste selecionado pelo usuário: destino válido/inválido, limites globais, reconciliação de envio ambíguo, conexão e mídia. Não foi feito envio real nesta implementação.
 5. Após homologação operacional, definir `CAMPAIGNS_ENABLED=true` no ambiente e atualizar o cache de configuração conforme a implantação existente. Até lá, campanhas confirmadas ficam bloqueadas com motivo explícito, sem iniciar fluxos.
 
 ## Verificação automatizada

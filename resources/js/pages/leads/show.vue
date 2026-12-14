@@ -32,22 +32,9 @@ const props = defineProps<{
     threadId: number | null;
     canStartConversation: boolean;
     canEdit: boolean;
-    canManageCampaigns: boolean;
     canCreateTags: boolean;
     canCreateFields: boolean;
 }>();
-const authorization = useForm({
-    authorized: Boolean(
-        props.lead.campaign_authorized_at && !props.lead.campaign_opted_out_at,
-    ),
-    source: props.lead.campaign_authorization_source || '',
-});
-function saveAuthorization() {
-    authorization.post(
-        `/workspaces/${props.workspace.id}/leads/${props.lead.id}/campaign-authorization`,
-        { preserveScroll: true },
-    );
-}
 const opening = ref(false);
 const conversationError = ref('');
 async function openConversation() {
@@ -485,38 +472,5 @@ function save() {
                 </div>
             </form></AppFormDialog
         >
-        <section
-            v-if="canManageCampaigns"
-            class="leads-card"
-            style="padding: 24px; display: grid; gap: 12px"
-        >
-            <h2>Autorização para campanhas</h2>
-            <p>
-                Registre a autorização recebida para comunicações de campanha. O
-                cadastro de um telefone não representa autorização.
-            </p>
-            <label
-                ><input v-model="authorization.authorized" type="checkbox" />
-                Autoriza receber campanhas</label
-            >
-            <label
-                >Origem ou referência da autorização<Input
-                    v-model="authorization.source"
-                    maxlength="255"
-                    placeholder="Ex.: formulário de inscrição e referência do registro"
-            /></label>
-            <p
-                v-for="(error, key) in authorization.errors"
-                :key="key"
-                role="alert"
-            >
-                {{ error }}
-            </p>
-            <AppButton
-                :disabled="authorization.processing"
-                @click="saveAuthorization"
-                >Salvar autorização</AppButton
-            >
-        </section>
     </main>
 </template>

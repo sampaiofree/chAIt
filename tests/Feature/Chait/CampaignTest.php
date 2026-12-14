@@ -36,7 +36,7 @@ function campaignFixture(int $count = 2): array
     $workspace = $user->fresh()->currentWorkspace;
     $workspace->update(['timezone' => 'America/Sao_Paulo']);
     $connection = UazapiConnection::factory()->create(['workspace_id' => $workspace->id]);
-    $contacts = Contact::factory()->count($count)->create(['workspace_id' => $workspace->id, 'campaign_authorized_at' => now(), 'campaign_authorization_source' => 'Formulário 123']);
+    $contacts = Contact::factory()->count($count)->create(['workspace_id' => $workspace->id]);
     foreach ($contacts as $contact) {
         Thread::factory()->create(['workspace_id' => $workspace->id, 'contact_id' => $contact->id, 'uazapi_connection_id' => $connection->id, 'status' => 'bot', 'human_opened_at' => null]);
     }
@@ -121,7 +121,7 @@ test('campaign starts exactly once per recipient and persists the randomized int
     expect(FlowExecution::where('status', 'running')->count())->toBe(2);
 });
 
-test('filters and authorization are revalidated without replacing recipients', function () {
+test('filters and destination are revalidated without replacing recipients', function () {
     $f = campaignFixture(3);
     $tag = Tag::factory()->create(['workspace_id' => $f['workspace']->id]);
     foreach ($f['contacts'] as $contact) {
@@ -129,10 +129,11 @@ test('filters and authorization are revalidated without replacing recipients', f
     }
     $c = campaignConfirm($f, ['filters' => ['version' => 1, 'criteria' => [['field' => 'tag', 'operator' => 'has', 'value' => (string) $tag->id]]]]);
     $f['contacts'][0]->tags()->detach();
-    $f['contacts'][1]->update(['campaign_opted_out_at' => now()]);
+    $f['contacts'][1]->channels()->delete();
+    $f['contacts'][1]->update(['phone' => null]);
     campaignRun($f);
     expect($c->leads()->count())->toBe(3)->and($c->leads()->where('reason_code', 'filters_changed')->count())->toBe(1)
-        ->and($c->leads()->where('reason_code', 'not_authorized')->count())->toBe(1)->and(FlowExecution::count())->toBe(1)->and($c->fresh()->status)->toBe('completed');
+        ->and($c->leads()->where('reason_code', 'invalid_destination')->count())->toBe(1)->and(FlowExecution::count())->toBe(1)->and($c->fresh()->status)->toBe('completed');
 });
 
 test('campaign respects the exclusive daily end and workspace timezone', function () {
@@ -276,15 +277,18 @@ test('preview and shared CRM filter use the same scoped query', function () {
     expect($c->leads()->pluck('lead_id')->all())->toEqual($query->orderBy('id')->pluck('id')->all());
 });
 
-test('authorization revocation prevents further sends even after campaign completion and jumps', function () {
+test('manual authorization records do not block campaign admission or subsequent sends', function () {
     $f = campaignFixture(1);
+    $f['contacts'][0]->update(['campaign_opted_out_at' => now()]);
     $c = campaignConfirm($f);
     campaignRun($f);
-    $execution = FlowExecution::first();
+    $execution = FlowExecution::sole();
     expect(app(FlowRuntime::class)->canSend($execution))->toBeTrue();
-    $f['contacts'][0]->update(['campaign_opted_out_at' => now()]);
-    expect(app(FlowRuntime::class)->canSend($execution))->toBeFalse()->and(app(FlowRuntime::class)->isPaused($execution))->toBeTrue()->and($c->fresh()->status)->toBe('completed');
+    expect(app(FlowRuntime::class)->canSend($execution))->toBeTrue()->and(app(FlowRuntime::class)->isPaused($execution))->toBeFalse()->and($c->fresh()->status)->toBe('completed');
     $execution->forceFill(['campaign_lead_id' => null, 'trigger_source' => 'flow_jump', 'context' => ['campaign_origin' => true]])->save();
+    expect(app(CampaignEligibility::class)->canSend($execution))->toBeTrue();
+    $f['contacts'][0]->channels()->delete();
+    $f['contacts'][0]->update(['phone' => null]);
     expect(app(CampaignEligibility::class)->canSend($execution))->toBeFalse();
 });
 
@@ -408,16 +412,17 @@ test('separate workspaces dispatch independently and never share recipients', fu
     expect(array_intersect($a->leads()->pluck('lead_id')->all(), $b->leads()->pluck('lead_id')->all()))->toBe([]);
 });
 
-test('revoked authorization is enforced at the shared provider transport before any request', function () {
+test('invalid campaign destination is enforced at the shared provider transport before any request', function () {
     $f = campaignFixture(1);
     campaignConfirm($f);
     campaignRun($f);
-    $f['contacts'][0]->update(['campaign_opted_out_at' => now()]);
+    $f['contacts'][0]->channels()->delete();
+    $f['contacts'][0]->update(['phone' => null]);
     config(['chat.enabled' => false]);
     $context = app(TransportContext::class);
     $context->executionId = FlowExecution::sole()->id;
     try {
-        expect(fn () => app(UazapiClient::class)->sendText($f['connection'], $f['contacts'][0]->phone, 'Teste'))
+        expect(fn () => app(UazapiClient::class)->sendText($f['connection'], '5511999999999', 'Teste'))
             ->toThrow(HttpException::class);
         Http::assertNothingSent();
     } finally {

@@ -7,9 +7,9 @@ use App\Models\FlowExecution;
 
 class CampaignEligibility
 {
-    public function authorized(Contact $contact): bool
+    public function hasValidDestination(Contact $contact): bool
     {
-        return $contact->campaign_authorized_at !== null && filled($contact->campaign_authorization_source) && $contact->campaign_opted_out_at === null && $contact->whatsAppAddress() !== null;
+        return $contact->whatsAppAddress() !== null;
     }
 
     public function canSend(FlowExecution $execution): bool
@@ -20,6 +20,6 @@ class CampaignEligibility
         }
         $contact = Contact::where('workspace_id', $execution->workspace_id)->find($execution->contact_id);
 
-        return $contact && $this->authorized($contact);
+        return $contact && $this->hasValidDestination($contact);
     }
 }

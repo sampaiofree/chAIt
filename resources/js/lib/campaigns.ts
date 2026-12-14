@@ -21,7 +21,6 @@ export const campaignReasons: Record<string, string> = {
     flow_unavailable: 'Fluxo indisponível ou alterado',
     lead_removed: 'Lead removido',
     filters_changed: 'Não atende mais aos filtros',
-    not_authorized: 'Sem autorização, descadastrado ou destino inválido',
     automation_paused: 'Automação pausada ou atendimento humano',
     active_flow: 'Já possui fluxo ativo',
     automation_blocked: 'Início bloqueado pelo executor',

@@ -3,7 +3,6 @@
 namespace App\Http\Controllers\Workspace;
 
 use App\Enums\WhatsAppNumberStatus;
-use App\Enums\WorkspaceRole;
 use App\Http\Controllers\Controller;
 use App\Models\Contact;
 use App\Models\Thread;
@@ -53,7 +52,7 @@ class LeadController extends Controller
 
         $lead->load(['tags', 'customFieldValues', 'channels']);
 
-        return Inertia::render('leads/show', ['workspace' => $workspace->only('id', 'name'), 'lead' => array_merge($lead->toArray(), ['phone' => $lead->displayPhone()]), 'tags' => $workspace->tags()->orderBy('name')->get(), 'fields' => $workspace->contactCustomFields()->orderBy('name')->get(), 'canStartConversation' => ($member->seesAllThreads() || ($member->can_view_unassigned && $member->canSeeOwnThreads())) && (bool) $lead->whatsAppAddress(), 'threadId' => $threads->latest('id')->value('id'), 'canManageCampaigns' => $r->user()->canAccessWorkspace($workspace, WorkspaceRole::Admin), 'canEdit' => $r->user()->hasLeadPermission($workspace, 'can_edit_leads'), 'canCreateTags' => $r->user()->hasLeadPermission($workspace, 'can_create_tags'), 'canCreateFields' => $r->user()->hasLeadPermission($workspace, 'can_create_contact_fields')]);
+        return Inertia::render('leads/show', ['workspace' => $workspace->only('id', 'name'), 'lead' => array_merge($lead->toArray(), ['phone' => $lead->displayPhone()]), 'tags' => $workspace->tags()->orderBy('name')->get(), 'fields' => $workspace->contactCustomFields()->orderBy('name')->get(), 'canStartConversation' => ($member->seesAllThreads() || ($member->can_view_unassigned && $member->canSeeOwnThreads())) && (bool) $lead->whatsAppAddress(), 'threadId' => $threads->latest('id')->value('id'), 'canEdit' => $r->user()->hasLeadPermission($workspace, 'can_edit_leads'), 'canCreateTags' => $r->user()->hasLeadPermission($workspace, 'can_create_tags'), 'canCreateFields' => $r->user()->hasLeadPermission($workspace, 'can_create_contact_fields')]);
     }
 
     public function openConversation(Request $r, Workspace $workspace, Contact $lead)

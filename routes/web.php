@@ -142,7 +142,6 @@ Route::middleware(['auth', 'verified', RequireConnectedChat::class])->group(func
         Route::get('/{campaign}', [CampaignController::class, 'show'])->name('show');
         Route::post('/{campaign}/{action}', [CampaignController::class, 'control'])->name('control');
     });
-    Route::post('workspaces/{workspace}/leads/{lead}/campaign-authorization', [CampaignController::class, 'authorization']);
     Route::get('workspaces/{workspace}/leads', [LeadController::class, 'index'])->name('workspaces.leads.index');
     Route::post('workspaces/{workspace}/leads', [LeadController::class, 'store'])->name('workspaces.leads.store');
     Route::get('workspaces/{workspace}/leads/{lead}', [LeadController::class, 'show'])->name('workspaces.leads.show');

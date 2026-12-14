@@ -100,7 +100,7 @@ class CampaignScheduler
                         return;
                     }
                     $contact = Contact::where('workspace_id', $workspaceId)->whereKey($recipient->lead_id)->lockForUpdate()->first();
-                    $reason = ! $contact ? 'lead_removed' : (! app(LeadFilterService::class)->query($workspace, $c->filters)->whereKey($contact->id)->exists() ? 'filters_changed' : (! app(CampaignEligibility::class)->authorized($contact) ? 'not_authorized' : null));
+                    $reason = ! $contact ? 'lead_removed' : (! app(LeadFilterService::class)->query($workspace, $c->filters)->whereKey($contact->id)->exists() ? 'filters_changed' : (! app(CampaignEligibility::class)->hasValidDestination($contact) ? 'invalid_destination' : null));
                     $execution = null;
                     $deferred = false;
                     if (! $reason) {
