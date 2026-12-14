@@ -1402,6 +1402,7 @@ test('non audio AI media never activates recording and still restarts composing'
     ]);
     app(AiSessionService::class)->process($f['session']->id, null);
     Http::assertNotSent(fn ($request) => ($request['presence'] ?? null) === 'recording');
+    // The response send inherits the active indicator without another provider call.
     expect(Http::recorded(fn ($request) => ($request['presence'] ?? null) === 'composing'))->toHaveCount(2);
     expect(Http::recorded(fn ($request) => str_ends_with($request->url(), '/send/media')))->toHaveCount(1);
 });
@@ -1415,4 +1416,27 @@ it('accepts current and previously saved AI model identifiers', function (string
 it('rejects unsupported AI model identifiers', function () {
     expect(fn () => app(FlowGraphValidator::class)->validate(aiGraph(['ai_model' => 'unsupported-model'])))
         ->toThrow(ValidationException::class);
+});
+
+test('AI typing survives the queued response and stops when its transport completes', function () {
+    config(['chat.enabled' => true]);
+    $f = assistantFixture();
+    assistantFake([assistantText('Resposta')], [
+        'api.uazapi.test/message/presence' => Http::response(['ok' => true]),
+        'api.uazapi.test/message/find' => Http::response(['messages' => [['id' => 'text-out', 'status' => 'sent']]]),
+    ]);
+    $service = app(AiSessionService::class);
+    $service->process($f['session']->id, null);
+    $pending = $f['execution']->fresh()->context['ai_pending_send'];
+    $key = "flow-presence:{$f['workspace']->id}:{$f['connection']->id}:{$f['contact']->id}";
+    expect(Cache::get($key)['token'])->toBe($pending['presence_token'])
+        ->and(Cache::get($key)['phase'])->toBe('composing');
+    Http::assertNotSent(fn ($request) => ($request['presence'] ?? null) === 'paused');
+    $operation = ChatOperation::where('track_id', $pending['track_id'])->sole();
+    (new ProcessChatOperation($operation->id))->handle(app(UazapiClient::class), app(ChatPublisher::class));
+    expect(Cache::get($key)['phase'])->toBe('paused');
+    $service->reconcileSend($f['session']->id);
+    expect($f['execution']->fresh()->context)->not->toHaveKey('ai_pending_send');
+    Http::assertSent(fn ($request) => ($request['presence'] ?? null) === 'paused');
+    expect(Http::recorded(fn ($request) => str_ends_with($request->url(), '/send/text')))->toHaveCount(1);
 });

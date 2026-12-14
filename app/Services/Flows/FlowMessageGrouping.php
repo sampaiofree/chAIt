@@ -80,6 +80,9 @@ class FlowMessageGrouping
         }
         if ($session) {
             $session->update(['expires_at' => now()->addSeconds((int) $data['ai_inactivity_seconds'])]);
+            if ($kind === 'text') {
+                DB::afterCommit(fn () => app(FlowPresence::class)->grouping($session));
+            }
         }
         if ($newBatch) {
             $this->dispatch($batch);

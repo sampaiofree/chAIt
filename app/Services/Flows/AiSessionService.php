@@ -357,6 +357,7 @@ class AiSessionService
         } finally {
             if (isset($session) && $session?->execution) {
                 app(FlowPresence::class)->end($session->execution, $presenceToken);
+                app(FlowPresence::class)->grouping($session);
             }
             if (isset($session) && ($session->remote_conversation_id || $session->status !== 'active')) {
                 app(AiInitialContext::class)->release($session);
@@ -507,7 +508,8 @@ class AiSessionService
             if (isset($context['ai_pending_send'])) {
                 return false;
             }
-            $context['ai_pending_send'] = ['session_id' => $session->id, 'track_id' => $trackId, 'attempts' => 0, 'exit_handle' => $exitHandle];
+            $presenceToken = app(FlowPresence::class)->begin($execution, 'ai-send:'.$trackId, 'composing', now()->addSeconds(125), $session->id);
+            $context['ai_pending_send'] = ['session_id' => $session->id, 'track_id' => $trackId, 'attempts' => 0, 'exit_handle' => $exitHandle, 'presence_token' => $presenceToken];
             $execution->update(['context' => $context]);
             ReconcileAiSend::dispatch($session->id)->delay(5)->afterCommit();
 
@@ -613,8 +615,10 @@ class AiSessionService
             }
             $context = $execution->context;
             $exitHandle = $context['ai_pending_send']['exit_handle'] ?? null;
+            $presenceToken = $context['ai_pending_send']['presence_token'] ?? null;
             unset($context['ai_pending_send']);
             $execution->update(['context' => $context]);
+            app(FlowPresence::class)->end($execution, $presenceToken);
             if ($reason !== null) {
                 $this->operationalFailure($session, $reason, 'response');
             } else {
@@ -624,6 +628,7 @@ class AiSessionService
                     $this->transition($session, $exitHandle, 'tool');
                 }
             }
+            app(FlowPresence::class)->grouping($session);
         });
     }
 

@@ -1,17 +1,24 @@
 <?php
 
+use App\Jobs\RetryFlowPresence;
 use App\Jobs\StopFlowPresence;
+use App\Models\AiSession;
 use App\Models\Contact;
+use App\Models\FlowMessageBatch;
 use App\Models\Thread;
 use App\Models\UazapiConnection;
 use App\Models\User;
+use App\Services\Flows\FlowCapabilities;
 use App\Services\Flows\FlowGraphValidator;
+use App\Services\Flows\FlowMessageGrouping;
 use App\Services\Flows\FlowPresence;
 use App\Services\Flows\FlowRuntime;
 use App\Services\Flows\FlowTransportContract;
 use App\Services\Uazapi\UazapiClient;
 use App\Services\Uazapi\UazapiGate;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Validation\ValidationException;
@@ -97,7 +104,7 @@ test('leases are finite and duplicate or stale cleanup cannot cancel a successor
 
 test('presence failure cannot prevent continuation or cause another message send', function () {
     $f = presenceFixture('composing');
-    Http::fake(['presence.test/message/presence' => Http::response([], 500), 'presence.test/send/text' => Http::response(['id' => 'sent'])]);
+    presenceHttpFake(['presence.test/message/presence' => Http::response([], 500), 'presence.test/send/text' => Http::response(['id' => 'sent'])]);
     app(FlowRuntime::class)->run($f['execution']->id);
     $this->travel(5)->seconds();
     app(FlowRuntime::class)->run($f['execution']->id);
@@ -174,3 +181,154 @@ test('missing connection credentials never fall back to administrative presence'
     app(UazapiClient::class)->sendPresence($f['connection'], '5511999999999', 'composing', 5000);
     Http::assertNothingSent();
 })->with([null, '', '0']);
+
+test('a real provider gate rejection is retried instead of being marked as sent', function () {
+    $f = presenceFixture();
+    app()->instance(UazapiGate::class, new UazapiGate);
+    $prefix = 'chat-provider:connection:'.$f['connection']->id;
+    $release = app(UazapiGate::class)->acquire('connection:'.$f['connection']->id, true);
+    $release();
+    $service = app(FlowPresence::class);
+    $token = $service->begin($f['execution'], 'turn', 'composing', now()->addSeconds(10));
+    Http::assertNothingSent();
+    Queue::assertPushed(RetryFlowPresence::class, fn ($job) => $job->token === $token);
+    $key = "flow-presence:{$f['execution']->workspace_id}:{$f['connection']->id}:{$f['contact']->id}";
+    expect(Cache::get($key)['sent'])->toBeFalse();
+    // Free the real limiter without waiting or changing any production rate settings.
+    Cache::forget($prefix.':pace');
+    Cache::forget($prefix.':human');
+    $this->travel(1)->seconds();
+    (new RetryFlowPresence($f['execution']->id, $token))->handle($service);
+    expect(Cache::get($key)['sent'])->toBeTrue();
+    Http::assertSent(fn ($request) => $request['presence'] === 'composing' && $request['delay'] === 9000);
+    $service->retry($f['execution'], $token);
+    Http::assertSentCount(1);
+});
+
+test('renewal versions invalidate both old cleanup and old retry jobs', function () {
+    $f = presenceFixture();
+    $service = app(FlowPresence::class);
+    presenceHttpFake(['presence.test/*' => Http::response([], 503)]);
+    $old = $service->begin($f['execution'], 'same', 'composing', now()->addSeconds(5));
+    $this->travel(2)->seconds();
+    presenceHttpFake(['presence.test/*' => Http::response(['ok' => true])]);
+    $new = $service->begin($f['execution'], 'same', 'composing', now()->addSeconds(5));
+    expect($new)->not->toBe($old);
+    $count = Http::recorded()->count();
+    $this->travel(3)->seconds();
+    $service->retry($f['execution'], $old);
+    (new StopFlowPresence($f['execution']->id, $old))->handle($service);
+    expect(Http::recorded())->toHaveCount($count);
+});
+
+test('presence retries are bounded and expired or interrupted requests cannot reactivate typing', function () {
+    $f = presenceFixture();
+    presenceHttpFake(['presence.test/*' => Http::response([], 503)]);
+    $service = app(FlowPresence::class);
+    $token = $service->begin($f['execution'], 'turn', 'composing', now()->addSeconds(10));
+    $service->retry($f['execution'], $token);
+    $service->retry($f['execution'], $token);
+    $service->retry($f['execution'], $token);
+    Http::assertSentCount(3);
+    Queue::assertPushed(RetryFlowPresence::class, 2);
+    $this->travel(11)->seconds();
+    $service->retry($f['execution'], $token);
+    Http::assertSentCount(3);
+
+    $token = $service->begin($f['execution'], 'next', 'composing', now()->addSeconds(10));
+    $f['thread']->update(['status' => 'open', 'human_opened_at' => now()]);
+    presenceHttpFake(['presence.test/*' => Http::response(['ok' => true])]);
+    $service->retry($f['execution'], $token);
+    $count = Http::recorded()->count();
+    $service->retry($f['execution'], $token);
+    expect(Http::recorded())->toHaveCount($count);
+    Http::assertSent(fn ($request) => $request['presence'] === 'paused');
+});
+
+function groupingPresenceFixture(): array
+{
+    $f = presenceFixture();
+    $graph = $f['graph'];
+    $graph['nodes'][1] = ['id' => 'content', 'type' => 'ai', 'data' => [...FlowCapabilities::aiDefaults(), 'ai_prompt' => 'Atenda.']];
+    $f['execution']->version->update(['graph' => $graph]);
+    $f['execution']->update(['status' => 'waiting_ai', 'current_node_id' => 'content']);
+    $f['execution']->refresh();
+    $f['session'] = AiSession::create([
+        'workspace_id' => $f['workspace']->id, 'flow_execution_id' => $f['execution']->id,
+        'flow_version_id' => $f['execution']->flow_version_id, 'contact_id' => $f['contact']->id,
+        'thread_id' => $f['thread']->id, 'uazapi_connection_id' => $f['connection']->id,
+        'node_id' => 'content', 'model' => 'gpt-6.2-sol', 'expires_at' => now()->addHour(),
+    ]);
+
+    return $f;
+}
+
+test('AI grouping starts typing after commit and renews the deadline up to the existing cutoff', function () {
+    $this->freezeSecond();
+    $f = groupingPresenceFixture();
+    $grouping = app(FlowMessageGrouping::class);
+    $receive = fn ($id) => DB::transaction(fn () => $grouping->receive($f['execution'], $f['session'], null, null, 'text', $id));
+    $receive('first');
+    Http::assertSent(fn ($request) => $request['presence'] === 'composing' && $request['delay'] === 5000);
+    $this->travel(3)->seconds();
+    $receive('second');
+    expect(FlowMessageBatch::sole()->due_at->getTimestamp())->toBe(now()->addSeconds(5)->timestamp);
+    expect(Http::recorded(fn ($request) => $request['presence'] === 'composing'))->toHaveCount(2);
+    foreach (['third', 'fourth', 'fifth'] as $id) {
+        $this->travel(3)->seconds();
+        $receive($id);
+    }
+    $batch = FlowMessageBatch::sole();
+    expect($batch->due_at->eq($batch->cutoff_at))->toBeTrue();
+    Http::assertNotSent(fn ($request) => $request['presence'] === 'paused');
+});
+
+test('grouping never replaces recording or processing and resumes after they end', function () {
+    $f = groupingPresenceFixture();
+    $service = app(FlowPresence::class);
+    $token = $service->begin($f['execution'], 'audio', 'recording', now()->addSeconds(28), $f['session']->id);
+    DB::transaction(fn () => app(FlowMessageGrouping::class)->receive($f['execution'], $f['session'], null, null, 'text', 'during-audio'));
+    Http::assertNotSent(fn ($request) => $request['presence'] === 'composing');
+    $service->end($f['execution'], $token);
+    $service->grouping($f['session']);
+    Http::assertSent(fn ($request) => $request['presence'] === 'composing');
+    $token = $service->begin($f['execution'], 'processing', 'composing', now()->addSeconds(150), $f['session']->id);
+    $count = Http::recorded()->count();
+    $service->grouping($f['session']);
+    expect(Http::recorded())->toHaveCount($count);
+    $service->end($f['execution'], $token);
+});
+
+function presenceHttpFake(array $responses): void
+{
+    Http::swap(new Factory);
+    Http::preventStrayRequests();
+    Http::fake($responses);
+}
+
+test('typing ownership transfers to a send without another provider request', function () {
+    $f = groupingPresenceFixture();
+    $service = app(FlowPresence::class);
+    $old = $service->begin($f['execution'], 'processing', 'composing', now()->addSeconds(150), $f['session']->id);
+    $new = $service->begin($f['execution'], 'ai-send:response', 'composing', now()->addSeconds(125), $f['session']->id);
+    expect($new)->not->toBe($old);
+    $service->end($f['execution'], $old);
+    $service->retry($f['execution'], $old);
+    Http::assertSentCount(1);
+    $service->end($f['execution'], $new);
+    Http::assertSentCount(2);
+    Http::assertSent(fn ($request) => $request['presence'] === 'paused');
+});
+
+test('rolled back grouping never starts a presence or leaves a batch', function () {
+    $f = groupingPresenceFixture();
+    DB::beginTransaction();
+    try {
+        app(FlowMessageGrouping::class)->receive($f['execution'], $f['session'], null, null, 'text', 'rolled-back');
+        Http::assertNothingSent();
+    } finally {
+        DB::rollBack();
+    }
+    Http::assertNothingSent();
+    expect(FlowMessageBatch::count())->toBe(0);
+});

@@ -9,7 +9,7 @@ class FlowCapabilities
 {
     public static function aiDefaults(): array
     {
-        return ['ai_outputs' => self::aiOutputDefaults(), 'ai_grouping_seconds' => FlowMessageGrouping::DEFAULT_SECONDS, 'ai_initial_context' => '', 'ai_load_history' => false, 'ai_prompt' => '', 'ai_model' => 'gpt-6.1-sol', 'ai_inactivity_seconds' => 3600, 'ai_expiry_action' => 'end', 'ai_max_messages' => null, 'ai_limit_action' => 'human', 'ai_media' => [], 'ai_tags' => [], 'ai_fields' => []];
+        return ['ai_outputs' => self::aiOutputDefaults(), 'ai_grouping_seconds' => FlowMessageGrouping::DEFAULT_SECONDS, 'ai_initial_context' => '', 'ai_load_history' => false, 'ai_prompt' => '', 'ai_model' => 'gpt-6.2-sol', 'ai_inactivity_seconds' => 3600, 'ai_expiry_action' => 'end', 'ai_max_messages' => null, 'ai_limit_action' => 'human', 'ai_media' => [], 'ai_tags' => [], 'ai_fields' => []];
     }
 
     public static function aiOutputDefaults(): array

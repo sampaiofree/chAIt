@@ -310,6 +310,13 @@ class ProcessChatOperation implements ShouldQueue
         $payload = $operation->payload ?? [];
         $operation->update(['status' => $status, 'payload' => in_array($status, ['completed', 'cancelled'], true) ? null : $operation->payload, 'error_code' => $status === 'failed' ? 'operation_failed' : null]);
         app(AiMediaResult::class)->complete($operation, $status, $result);
+        if ($operation->kind === 'transport' && $operation->flow_execution_id && in_array($status, ['completed', 'failed', 'cancelled'], true)) {
+            $execution = FlowExecution::find($operation->flow_execution_id);
+            $pending = $execution?->context['ai_pending_send'] ?? null;
+            if ($execution && $pending && ($pending['track_id'] ?? null) === $operation->track_id) {
+                app(FlowPresence::class)->end($execution, $pending['presence_token'] ?? null);
+            }
+        }
         if (in_array($status, ['completed', 'cancelled'], true) && isset($payload['file_path'])) {
             Storage::disk('local')->delete($payload['file_path']);
         }

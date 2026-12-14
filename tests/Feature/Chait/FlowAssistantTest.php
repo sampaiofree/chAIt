@@ -251,7 +251,7 @@ test('provider context stays in memory between tool cycles and resume never call
         // RefreshDatabase provides the outer test transaction; resume must add none here.
         expect(DB::transactionLevel())->toBe(1);
 
-        return Http::response(['data' => [['id' => 'gpt-6.1-sol']]]);
+        return Http::response(['data' => [['id' => 'gpt-6.2-sol']]]);
     }]);
     $resumed = app(FlowAssistantService::class)->resume($f['flow'], $f['user'], $run->id, builderRevision($f));
     expect($resumed->id)->not->toBe($run->id)->and($resumed->purpose)->toBe('editing');
@@ -259,7 +259,7 @@ test('provider context stays in memory between tool cycles and resume never call
 
 test('briefing stores shared history and a plan without changing the saved graph or preview', function () {
     $f = builderFixture();
-    Http::fake(['api.openai.com/v1/models' => Http::response(['data' => [['id' => 'gpt-6.1-sol']]]), 'api.openai.com/v1/responses' => Http::response(builderResponse([builderCall('propose_plan', ['briefing' => 'Cursos e suporte.', 'plan' => 'Enviar boas-vindas e abrir atendimento humano.'])]))]);
+    Http::fake(['api.openai.com/v1/models' => Http::response(['data' => [['id' => 'gpt-6.2-sol']]]), 'api.openai.com/v1/responses' => Http::response(builderResponse([builderCall('propose_plan', ['briefing' => 'Cursos e suporte.', 'plan' => 'Enviar boas-vindas e abrir atendimento humano.'])]))]);
     $this->actingAs($f['user'])->postJson(builderUrl($f, '/assistant/messages'), builderRevision($f) + ['content' => 'Crie um atendimento para cursos.'])->assertAccepted();
     $run = FlowAiRun::sole();
     app(FlowAssistantService::class)->process($run->id);
@@ -440,8 +440,8 @@ test('provider failure pauses without losing history and explicit resume uses cu
 });
 
 test('manual unavailable model is never silently replaced', function () {
-    $f = builderFixture(['gpt-6.1-sol']);
-    Http::fake(['api.openai.com/v1/models' => Http::response(['data' => [['id' => 'gpt-6.1-sol']]])]);
+    $f = builderFixture(['gpt-6.2-sol']);
+    Http::fake(['api.openai.com/v1/models' => Http::response(['data' => [['id' => 'gpt-6.2-sol']]])]);
     $this->actingAs($f['user'])->postJson(builderUrl($f, '/assistant/messages'), builderRevision($f) + ['content' => 'Criar', 'model' => 'gpt-6-astra'])->assertUnprocessable();
     expect(FlowAiRun::count())->toBe(0)->and(FlowDraftSession::count())->toBe(0);
 });
