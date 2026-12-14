@@ -16,6 +16,7 @@ import AppButton from '@/components/AppButton.vue';
 import AppSelect from '@/components/AppSelect.vue';
 import AppFormDialog from '@/components/AppFormDialog.vue';
 import LeadFilter from '@/components/LeadFilter.vue';
+import LeadConversationExport from '@/components/LeadConversationExport.vue';
 import type { LeadFilterCatalog } from '@/lib/leadFilters';
 import LeadTagPicker from '@/components/LeadTagPicker.vue';
 import { Input } from '@/components/ui/input';
@@ -96,6 +97,7 @@ const props = defineProps<{
     tags: any[];
     filterCatalog: LeadFilterCatalog;
     canEdit: boolean;
+    canExport: boolean;
 }>();
 const filters = reactive({
     version: 1,
@@ -178,9 +180,18 @@ function search() {
                 <h1>Leads</h1>
                 <p>Gerencie os contatos do seu workspace.</p>
             </div>
-            <AppButton v-if="canEdit" @click="creating = true"
-                ><Plus :size="18" />Novo lead</AppButton
-            >
+            <div class="flex flex-wrap items-center gap-2">
+                <LeadConversationExport
+                    v-if="canExport"
+                    :key="workspace.id"
+                    :workspace-id="workspace.id"
+                    :applied-filters="props.filters"
+                    :total="leads.total"
+                />
+                <AppButton v-if="canEdit" @click="creating = true"
+                    ><Plus :size="18" />Novo lead</AppButton
+                >
+            </div>
         </header>
         <form class="leads-filter-form" @submit.prevent="search">
             <div class="leads-toolbar">
