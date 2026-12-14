@@ -15,6 +15,7 @@ import {
     templateParts,
     templateUnits,
     normalizeTemplate,
+    trimTemplate,
     partLabel,
     templateDisplay,
     validClipboardParts,
@@ -29,6 +30,7 @@ const props = withDefaults(
         initialContext?: boolean;
         rows?: string | number;
         maxlength?: string | number;
+        trimPastedWhitespace?: boolean;
         placeholder?: string;
     }>(),
     { chips: true, rows: 2 },
@@ -329,18 +331,25 @@ function paste(event: ClipboardEvent) {
                     'O elemento Resposta não aceita campos do contato.';
                 return;
             }
-            replace(data.parts);
+            replace(pastedParts(data.parts));
         } catch {
             error.value = 'Conteúdo estruturado inválido.';
         }
         return;
     }
-    replace([
-        {
-            type: 'text',
-            text: event.clipboardData?.getData('text/plain') || '',
-        },
-    ]);
+    replace(
+        pastedParts([
+            {
+                type: 'text',
+                text: event.clipboardData?.getData('text/plain') || '',
+            },
+        ]),
+    );
+}
+function pastedParts(parts: ContactPart[]): ContactPart[] {
+    return props.trimPastedWhitespace
+        ? templateParts(trimTemplate(normalizeTemplate(parts)))
+        : parts;
 }
 function insert(part: ContactPart) {
     replace([part]);

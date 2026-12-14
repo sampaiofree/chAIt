@@ -73,6 +73,23 @@ export function normalizeTemplate(parts: ContactPart[]): ContactTemplate {
         ? { template_version: 1, parts: result }
         : result.map((p) => (p.type === 'text' ? p.text : '')).join('');
 }
+export function trimTemplate(value?: ContactTemplate): ContactTemplate {
+    const parts = templateParts(normalizeTemplate(templateParts(value))).map(
+        (part) => ({ ...part }),
+    );
+    const first = parts[0];
+    const last = parts.at(-1);
+
+    if (first?.type === 'text') {
+        first.text = first.text.trimStart();
+    }
+
+    if (last?.type === 'text') {
+        last.text = last.text.trimEnd();
+    }
+
+    return normalizeTemplate(parts);
+}
 export function templateUnits(value?: ContactTemplate): ContactPart[] {
     return templateParts(value).flatMap<ContactPart>((p) =>
         p.type === 'text'

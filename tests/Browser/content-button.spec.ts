@@ -20,18 +20,22 @@ async function fixture(page: Page, complete = false) {
     await page.getByLabel('Senha', { exact: true }).fill('password');
     await page.getByRole('button', { name: 'Entrar', exact: true }).click();
     await expect(page).toHaveURL(/\/dashboard$/);
-    await page.goto('/workspaces/1/flows');
+    const flowsUrl = await page
+        .getByRole('link', { name: 'Fluxos', exact: true })
+        .getAttribute('href');
+    expect(flowsUrl).toMatch(/\/workspaces\/\d+\/flows$/);
+    await page.goto(flowsUrl!);
     const csrf = await page
         .locator('meta[name="csrf-token"]')
         .getAttribute('content');
     const headers = { 'X-CSRF-TOKEN': csrf || '', Accept: 'application/json' };
-    const created = await page.request.post('/workspaces/1/flows', {
+    const created = await page.request.post(flowsUrl!, {
         headers,
         data: { name: `Conteúdo com botão ${Date.now()}` },
     });
     expect(created.status()).toBe(201);
     const flow = (await created.json()).data;
-    const endpoint = `/workspaces/1/flows/${flow.id}`;
+    const endpoint = `${flowsUrl}/${flow.id}`;
     const items: Item[] = [
         { id: 'intro', kind: 'text', text: 'Veja nossos cursos.' },
     ];
@@ -120,13 +124,23 @@ test('content button supports all kinds reorder save recovery and removal while 
         .getByLabel('Texto da mensagem', { exact: true })
         .fill('Conheça os cursos.');
     await page.getByLabel('Texto do botão', { exact: true }).fill('Ver cursos');
-    await page
-        .getByLabel('Endereço URL', { exact: true })
-        .fill('https://example.com/cursos');
+    const url = 'https://crcursos.org/cr-cursos/auxiliar-administrativo';
+    const urlInput = page.getByLabel('Endereço URL', { exact: true });
+    await urlInput.focus();
+    await urlInput.evaluate((element, value) => {
+        const clipboardData = new DataTransfer();
+        clipboardData.setData('text/plain', ` \n${value}\u00a0\r\n`);
+        element.dispatchEvent(
+            new ClipboardEvent('paste', { clipboardData, bubbles: true }),
+        );
+    }, url);
+    await expect(urlInput).toHaveText(url);
+    await expect(urlInput).toHaveAttribute('aria-invalid', 'false');
     await expect(page.getByLabel('Prévia do elemento Botão')).toContainText(
         'Ver cursos',
     );
     await f.save();
+    expect((await f.contentItems())[1].button?.url).toBe(url);
     const id = (await f.contentItems())[1].id;
     await page
         .getByLabel('Tipo de botão', { exact: true })

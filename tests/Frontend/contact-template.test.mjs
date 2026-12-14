@@ -3,11 +3,37 @@ import { test } from 'node:test';
 import { reapplyFlowChanges } from '../../resources/js/composables/useFlowAssistant.ts';
 import {
     normalizeTemplate,
+    trimTemplate,
     templateDisplay,
     hasContactFields,
     templateUnits,
     validClipboardParts,
 } from '../../resources/js/lib/contactTemplate.ts';
+
+test('URL paste trims surrounding whitespace while preserving chips and internal spaces', () => {
+    const url = 'https://crcursos.org/cr-cursos/auxiliar-administrativo';
+    assert.equal(trimTemplate(` \n${url}\u00a0\r\n`), url);
+    assert.equal(
+        trimTemplate(' https://example.com/invalid path '),
+        'https://example.com/invalid path',
+    );
+    const template = {
+        template_version: 1,
+        parts: [
+            { type: 'text', text: ' \nhttps://example.com/' },
+            { type: 'custom', field_id: 4 },
+            { type: 'text', text: '\u00a0' },
+        ],
+    };
+    assert.deepEqual(trimTemplate(template), {
+        template_version: 1,
+        parts: [
+            { type: 'text', text: 'https://example.com/' },
+            { type: 'custom', field_id: 4 },
+        ],
+    });
+    assert.equal(template.parts[0].text, ' \nhttps://example.com/');
+});
 
 test('literal normalization preserves whitespace zero braces and field identity', () => {
     const doc = normalizeTemplate([
@@ -92,6 +118,9 @@ test('last message chips preserve identity and are only pasted into initial cont
     const fields = { standard: [], custom: [] };
     assert.equal(validClipboardParts(parts, fields), false);
     assert.equal(validClipboardParts(parts, fields, true), true);
-    assert.equal(templateDisplay(normalizeTemplate(parts)), '{Última mensagem}');
+    assert.equal(
+        templateDisplay(normalizeTemplate(parts)),
+        '{Última mensagem}',
+    );
     assert.equal(templateDisplay('[ultima_mensagem]'), '[ultima_mensagem]');
 });

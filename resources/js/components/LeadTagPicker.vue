@@ -197,6 +197,9 @@ function toggle(id: number, checked: boolean) {
     box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
 }
 .lead-tag-popover .lead-tag-options {
+    display: grid;
+    gap: 2px;
+    overflow: auto;
     border: 0;
     padding: 0;
     max-height: 220px;
@@ -207,6 +210,33 @@ function toggle(id: number, checked: boolean) {
     gap: 8px;
     min-height: 44px;
     font-size: 14px;
+    padding: 8px;
+    border-radius: 6px;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+.lead-tag-popover .form-checkbox:hover {
+    background: var(--muted);
+}
+.lead-search {
+    position: relative;
+    min-width: 0;
+}
+.lead-search > svg {
+    position: absolute;
+    left: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--muted-foreground);
+    pointer-events: none;
+}
+.lead-search > input {
+    padding-left: 36px;
+}
+.form-help {
+    padding: 12px 8px;
+    font-size: 13px;
+    color: var(--muted-foreground);
 }
 .lead-tag-footer {
     display: flex;
@@ -257,6 +287,10 @@ function toggle(id: number, checked: boolean) {
     overflow-wrap: anywhere;
 }
 .lead-tag-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
     flex-shrink: 0;
 }
 .lead-tag-remove {

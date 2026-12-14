@@ -162,6 +162,7 @@ function changed() {
                     :id="`${item.id}-url`"
                     aria-label="Endereço URL"
                     v-model="button.url"
+                    trim-pasted-whitespace
                     placeholder="https://exemplo.com/cursos"
                     maxlength="4000"
                     :aria-invalid="!!errors.url"
