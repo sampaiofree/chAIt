@@ -92,6 +92,7 @@ type Thread = {
     id: number;
     status: string;
     last_message_at: string | null;
+    last_inbound_at: string | null;
     last_message_preview?: string | null;
     last_message_type?: string | null;
     revision?: number;
@@ -147,6 +148,7 @@ const displayNow = ref(new Date());
 let dateLabelTimer: number | undefined;
 function refreshDateLabels() {
     displayNow.value = new Date();
+    if (realtimeEnabled && window24h.value !== 'all') refreshThreadList();
 }
 
 const me = computed(() => page.props.currentUser);
@@ -321,6 +323,13 @@ const assignment = ref(restoredNavigation.assignment || 'all');
 const assignmentCounts = ref<Record<string, number> | null>(null);
 const statusFilter = ref(restoredNavigation.status || 'all');
 const appliedTagIds = ref<number[]>(restoredNavigation.tags || []);
+type Window24h = 'all' | 'active' | 'inactive';
+const window24h = ref<Window24h>(
+    ['active', 'inactive'].includes(restoredNavigation.window_24h)
+        ? restoredNavigation.window_24h
+        : 'all',
+);
+const draftWindow24h = ref<Window24h>('all');
 const filterOpen = ref(false);
 const draftAssignment = ref('all');
 const draftOpenOnly = ref(false);
@@ -329,21 +338,25 @@ const activeFilterCount = computed(
     () =>
         Number(assignment.value !== 'all') +
         Number(statusFilter.value === 'open') +
-        Number(appliedTagIds.value.length > 0),
+        Number(appliedTagIds.value.length > 0) +
+        Number(window24h.value !== 'all'),
 );
 function openFilters() {
+    draftWindow24h.value = window24h.value;
     draftAssignment.value = assignment.value;
     draftOpenOnly.value = statusFilter.value === 'open';
     draftTagIds.value = [...appliedTagIds.value];
     filterOpen.value = true;
 }
 function applyFilters() {
+    window24h.value = draftWindow24h.value;
     assignment.value = draftAssignment.value;
     statusFilter.value = draftOpenOnly.value ? 'open' : 'all';
     appliedTagIds.value = [...draftTagIds.value];
     filterOpen.value = false;
 }
 function clearFilters() {
+    window24h.value = 'all';
     assignment.value = 'all';
     statusFilter.value = 'all';
     appliedTagIds.value = [];
@@ -559,6 +572,7 @@ function params() {
     const q = new URLSearchParams({
         assignment: assignment.value,
         status: statusFilter.value,
+        window_24h: window24h.value,
         search: search.value,
     });
     for (const id of appliedTagIds.value) q.append('tag_ids[]', `${id}`);
@@ -572,6 +586,11 @@ function listCacheKey() {
     const query = params();
     query.delete('thread_id');
     return cacheKey(`list:${query.toString()}`);
+}
+function refreshThreadList() {
+    if (document.hidden || loadingThreads.value || searchTimer !== undefined)
+        return;
+    void loadThreads();
 }
 async function loadThreads(append = false) {
     if (!chatAllowed.value) return;
@@ -1617,7 +1636,14 @@ function receiveChat(event: ChatUpdate) {
             void loadThreads();
             return;
         }
+        const inboundAt = Date.parse(incoming.last_inbound_at || '');
+        const activeWindow =
+            Number.isFinite(inboundAt) && inboundAt > Date.now() - 86400000;
         const matches =
+            (window24h.value === 'all' ||
+                (window24h.value === 'active'
+                    ? activeWindow
+                    : !activeWindow)) &&
             (assignment.value !== 'mine' ||
                 incoming.assigned_to?.id === me.value?.id) &&
             (assignment.value !== 'unassigned' || !incoming.assigned_to) &&
@@ -1644,6 +1670,7 @@ function receiveChat(event: ChatUpdate) {
             data: threads.value,
             next_cursor: nextCursor.value,
         });
+        if (window24h.value !== 'all') scheduleWindowRevalidation();
         if (selected.value?.id === incoming.id) {
             selected.value = { ...selected.value, ...incoming };
             historyReadVersion.value = incoming.unread_version;
@@ -2261,12 +2288,23 @@ watch(realtimeConnected, (connected) => {
         if (thread) void loadAvatar(thread);
     }
 });
-watch([search, assignment, statusFilter, appliedTagIds], () => {
+let windowRevalidationTimer: ReturnType<typeof setTimeout> | undefined;
+function scheduleWindowRevalidation() {
+    if (windowRevalidationTimer !== undefined || document.hidden) return;
+    windowRevalidationTimer = setTimeout(() => {
+        windowRevalidationTimer = undefined;
+        refreshThreadList();
+    }, 300);
+}
+watch([search, assignment, statusFilter, appliedTagIds, window24h], () => {
     searchGeneration++;
     nextCursor.value = null;
     clearTimeout(searchTimer);
     listAbort?.abort();
-    searchTimer = setTimeout(() => void loadThreads(), 300);
+    searchTimer = setTimeout(() => {
+        searchTimer = undefined;
+        void loadThreads();
+    }, 300);
 });
 watch(
     () => selected.value?.id,
@@ -2365,7 +2403,7 @@ onMounted(async () => {
     await refreshConnection();
     if (!realtimeEnabled) {
         statusTimer = window.setInterval(refreshConnection, 60000);
-        listTimer = window.setInterval(() => void loadThreads(), 30000);
+        listTimer = window.setInterval(refreshThreadList, 30000);
     }
 });
 watch(
@@ -2373,6 +2411,7 @@ watch(
         search,
         assignment,
         statusFilter,
+        window24h,
         appliedTagIds,
         profileCollapsed,
         () => selected.value?.id,
@@ -2385,6 +2424,7 @@ watch(
                     threadId: selected.value?.id,
                     assignment: assignment.value,
                     status: statusFilter.value,
+                    window_24h: window24h.value,
                     search: search.value,
                     tags: appliedTagIds.value,
                     profileCollapsed: profileCollapsed.value,
@@ -2411,6 +2451,7 @@ onUnmounted(() => {
     imageQueue.clear();
     visibleImages.clear();
     clearTimeout(searchTimer);
+    clearTimeout(windowRevalidationTimer);
     listAbort?.abort();
     realtime?.close();
 });
@@ -3617,7 +3658,7 @@ onUnmounted(() => {
             <DialogHeader class="text-left">
                 <DialogTitle>Filtrar conversas</DialogTitle>
                 <DialogDescription>
-                    Combine atribuição, atendimento e etiquetas.
+                    Combine atribuição, atendimento, janela de 24h e etiquetas.
                 </DialogDescription>
             </DialogHeader>
             <div class="conversation-filter-fields">
@@ -3630,6 +3671,17 @@ onUnmounted(() => {
                         <option value="all">Todos</option>
                         <option value="mine">Meus chats</option>
                         <option value="unassigned">Não atribuídos</option>
+                    </AppSelect>
+                </label>
+                <label class="filter-field">
+                    <span>Janela de 24h</span>
+                    <AppSelect
+                        v-model="draftWindow24h"
+                        aria-label="Janela de 24h"
+                    >
+                        <option value="all">Todos</option>
+                        <option value="active">Dentro da janela de 24h</option>
+                        <option value="inactive">Fora da janela de 24h</option>
                     </AppSelect>
                 </label>
                 <label class="filter-checkbox">

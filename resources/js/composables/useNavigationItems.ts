@@ -4,6 +4,7 @@ import {
     UsersRound,
     Workflow,
     Timer,
+    Megaphone,
     Settings,
     ShieldCheck,
 } from '@lucide/vue';
@@ -88,6 +89,18 @@ export function useNavigationItems() {
                       active: /\/flow-triggers|\/sequences(?:\/|\?|$)/.test(
                           page.url,
                       ),
+                  },
+              ]
+            : []),
+        ...(page.props.canManageCampaigns && workspace.value
+            ? [
+                  {
+                      id: 'campaigns',
+                      title: 'Campanhas',
+                      mobileTitle: 'Campanhas',
+                      href: `/workspaces/${workspace.value.id}/campaigns`,
+                      icon: Megaphone,
+                      active: /\/campaigns(?:\/|\?|$)/.test(page.url),
                   },
               ]
             : []),

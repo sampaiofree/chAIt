@@ -147,6 +147,7 @@ class ChatProjection
             $hasManual = $manual->isNotEmpty();
             $data = [
                 'id' => $thread->id, 'status' => $thread->status, 'revision' => (int) $thread->chat_revision,
+                'last_inbound_at' => $thread->last_inbound_at,
                 'last_message_at' => $thread->last_message_at, 'last_message_id' => $thread->last_message_id,
                 'last_message_type' => $thread->last_message_type, 'last_message_direction' => $thread->last_message_direction,
                 'last_message_preview' => $thread->last_message_preview,

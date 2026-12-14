@@ -15,9 +15,9 @@ use App\Services\Contacts\ContactIdentity;
 use App\Services\Contacts\ContactPhoneIdentity;
 use App\Services\Contacts\ContactReset;
 use App\Services\Contacts\LeadDeletion;
+use App\Services\Contacts\LeadFilterService;
 use App\Services\Uazapi\WhatsAppNumberChecker;
 use Illuminate\Http\Request;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -33,52 +33,14 @@ class LeadController extends Controller
     public function index(Request $r, Workspace $workspace)
     {
         $this->access($r, $workspace);
-        $data = $r->validate(['search' => 'nullable|string|max:255', 'tag_ids' => 'sometimes|array', 'tag_ids.*' => ['integer', Rule::exists('tags', 'id')->where('workspace_id', $workspace->id)], 'tag_mode' => 'nullable|in:and,or', 'untagged' => 'nullable|boolean', 'from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d|after_or_equal:from', 'order' => 'nullable|in:asc,desc']);
-        $q = Contact::where('workspace_id', $workspace->id)->with(['tags:id,name,color', 'channels']);
-        if ($search = trim($data['search'] ?? '')) {
-            $q->where(function ($q) use ($search) {
-                $q->where('display_name', 'ilike', '%'.$search.'%');
-                $digits = preg_replace('/\D/', '', $search);
-                if ($digits !== '') {
-                    foreach (app(ContactPhoneIdentity::class)->variants($digits) as $variant) {
-                        $q->orWhere('phone', 'like', '%'.$variant.'%');
-                    }
-                }
-            });
-        }
-        if (($data['tag_ids'] ?? []) || ($data['untagged'] ?? false)) {
-            $q->where(function ($q) use ($data) {
-                $ids = $data['tag_ids'] ?? [];
-                if ($ids) {
-                    if (($data['tag_mode'] ?? 'or') === 'and') {
-                        $q->where(function ($q) use ($ids) {
-                            foreach ($ids as $id) {
-                                $q->whereHas('tags', fn ($q) => $q->where('tags.id', $id));
-                            }
-                        });
-                    } else {
-                        $q->whereHas('tags', fn ($q) => $q->whereIn('tags.id', $ids));
-                    }
-                }if ($data['untagged'] ?? false) {
-                    if ($ids) {
-                        $q->orWhereDoesntHave('tags');
-                    } else {
-                        $q->whereDoesntHave('tags');
-                    }
-                }
-            });
-        }
-        foreach (['from' => '>=', 'to' => '<='] as $key => $op) {
-            if ($data[$key] ?? null) {
-                $date = Carbon::parse($data[$key], $workspace->timezone ?: 'UTC');
-                $q->where('created_at', $op, $key === 'from' ? $date->startOfDay()->utc() : $date->endOfDay()->utc());
-            }
-        }
+        $service = app(LeadFilterService::class);
+        $data = $service->validate($workspace, $r->all());
+        $q = $service->query($workspace, $data)->with(['tags:id,name,color', 'channels']);
 
         $leads = $q->orderBy('created_at', $data['order'] ?? 'desc')->orderBy('id', $data['order'] ?? 'desc')->paginate(25)->withQueryString()
             ->through(fn (Contact $lead) => array_merge($lead->makeHidden('channels')->toArray(), ['phone' => $lead->displayPhone()]));
 
-        return Inertia::render('leads/index', ['workspace' => $workspace->only('id', 'name'), 'leads' => $leads, 'filters' => $data, 'tags' => $workspace->tags()->orderBy('name')->get(), 'canEdit' => $r->user()->hasLeadPermission($workspace, 'can_edit_leads'), 'canCreateTags' => $r->user()->hasLeadPermission($workspace, 'can_create_tags'), 'canCreateFields' => $r->user()->hasLeadPermission($workspace, 'can_create_contact_fields')]);
+        return Inertia::render('leads/index', ['workspace' => $workspace->only('id', 'name'), 'leads' => $leads, 'filters' => $data, 'tags' => $workspace->tags()->orderBy('name')->get(), 'filterCatalog' => $service->catalog($workspace), 'canEdit' => $r->user()->hasLeadPermission($workspace, 'can_edit_leads'), 'canCreateTags' => $r->user()->hasLeadPermission($workspace, 'can_create_tags'), 'canCreateFields' => $r->user()->hasLeadPermission($workspace, 'can_create_contact_fields')]);
     }
 
     public function show(Request $r, Workspace $workspace, Contact $lead)
@@ -91,7 +53,7 @@ class LeadController extends Controller
 
         $lead->load(['tags', 'customFieldValues', 'channels']);
 
-        return Inertia::render('leads/show', ['workspace' => $workspace->only('id', 'name'), 'lead' => array_merge($lead->toArray(), ['phone' => $lead->displayPhone()]), 'tags' => $workspace->tags()->orderBy('name')->get(), 'fields' => $workspace->contactCustomFields()->orderBy('name')->get(), 'canStartConversation' => ($member->seesAllThreads() || ($member->can_view_unassigned && $member->canSeeOwnThreads())) && (bool) $lead->whatsAppAddress(), 'threadId' => $threads->latest('id')->value('id'), 'canEdit' => $r->user()->hasLeadPermission($workspace, 'can_edit_leads'), 'canCreateTags' => $r->user()->hasLeadPermission($workspace, 'can_create_tags'), 'canCreateFields' => $r->user()->hasLeadPermission($workspace, 'can_create_contact_fields')]);
+        return Inertia::render('leads/show', ['workspace' => $workspace->only('id', 'name'), 'lead' => array_merge($lead->toArray(), ['phone' => $lead->displayPhone()]), 'tags' => $workspace->tags()->orderBy('name')->get(), 'fields' => $workspace->contactCustomFields()->orderBy('name')->get(), 'canStartConversation' => ($member->seesAllThreads() || ($member->can_view_unassigned && $member->canSeeOwnThreads())) && (bool) $lead->whatsAppAddress(), 'threadId' => $threads->latest('id')->value('id'), 'canManageCampaigns' => $r->user()->canAccessWorkspace($workspace, WorkspaceRole::Admin), 'canEdit' => $r->user()->hasLeadPermission($workspace, 'can_edit_leads'), 'canCreateTags' => $r->user()->hasLeadPermission($workspace, 'can_create_tags'), 'canCreateFields' => $r->user()->hasLeadPermission($workspace, 'can_create_contact_fields')]);
     }
 
     public function openConversation(Request $r, Workspace $workspace, Contact $lead)

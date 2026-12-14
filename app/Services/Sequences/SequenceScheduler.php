@@ -12,6 +12,7 @@ use App\Models\Flow;
 use App\Models\FlowExecution;
 use App\Models\SequenceEnrollment;
 use App\Models\SequenceStep;
+use App\Models\Thread;
 use App\Models\UazapiConnection;
 use App\Services\Flows\FlowExecutionManager;
 use App\Services\Flows\FlowMenuRuntime;
@@ -146,6 +147,16 @@ class SequenceScheduler
                 }
                 $current = $this->reconcileLocked($context);
                 if (! $current || $current->status !== 'ready') {
+                    return;
+                }
+                // Read the current inbound timestamp at dispatch time, never from a cached relation.
+                if ($current->version->only_within_24h && ! Thread::whereKey($current->thread_id)
+                    ->where('workspace_id', $context->workspace_id)
+                    ->where('uazapi_connection_id', $context->uazapi_connection_id)
+                    ->where('contact_id', $context->contact_id)
+                    ->where('last_inbound_at', '>', now()->utc()->subHours(24))->exists()) {
+                    $this->terminate($context, $current, 'completed', 'outside_24h_window');
+
                     return;
                 }
                 $connection = UazapiConnection::findOrFail($context->uazapi_connection_id);

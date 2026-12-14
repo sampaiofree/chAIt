@@ -11,6 +11,7 @@ use App\Models\UazapiConnection;
 use App\Services\Chat\ChatProjection;
 use App\Services\Flows\FlowExecutionManager;
 use App\Services\Flows\FlowRuntime;
+use Illuminate\Support\Facades\Log;
 
 class WebhookFlowStarter
 {
@@ -29,13 +30,17 @@ class WebhookFlowStarter
 
         $manager = app(FlowExecutionManager::class);
 
-        return $manager->locked($webhook->workspace_id, $connection->id, $contact->id, function ($context) use ($manager, $connection, $contact, $flow, $flowId) {
+        return $manager->locked($webhook->workspace_id, $connection->id, $contact->id, function ($context) use ($manager, $connection, $contact, $flow, $flowId, $webhook) {
             $flow = Flow::where('workspace_id', $contact->workspace_id)->whereKey($flow->id)->lockForUpdate()->first();
             if (! $flow?->is_active || ! $flow->publishedVersion) {
                 return ['status' => 'flow_unavailable', 'flow_id' => $flowId];
             }
-            $blockers = array_values(array_diff($manager->blockers($context), ['flow']));
+            $origin = ['external_webhook_id' => $webhook->id, 'allow_during_human_service' => (bool) $webhook->allow_during_human_service];
+            $blockers = array_values(array_diff($manager->blockers($context, $origin), ['flow']));
             if ($blockers !== []) {
+                Log::info('Webhook flow blocked.', ['webhook_id' => $webhook->id, 'contact_id' => $contact->id,
+                    'workspace_id' => $webhook->workspace_id, 'reasons' => $blockers, 'flow_id' => $flowId]);
+
                 return ['status' => in_array('human', $blockers, true) ? 'human' : 'paused', 'flow_id' => $flowId];
             }
             $thread = Thread::where('workspace_id', $contact->workspace_id)->where('uazapi_connection_id', $connection->id)
@@ -48,7 +53,10 @@ class WebhookFlowStarter
                 $current = FlowExecution::findOrFail($context->active_execution_id);
                 app(FlowRuntime::class)->finish($current, 'interrupted', 'Substituído por fluxo de webhook.', 'webhook');
             }
-            $execution = $manager->start($flow->publishedVersion, $contact->id, $thread->id, $connection, 'webhook');
+            $execution = $manager->start($flow->publishedVersion, $contact->id, $thread->id, $connection, 'webhook', 0, $origin);
+            Log::info('Webhook flow start result.', ['webhook_id' => $webhook->id, 'execution_id' => $execution?->id,
+                'contact_id' => $contact->id, 'workspace_id' => $webhook->workspace_id, 'status' => $execution ? 'started' : 'blocked',
+                'reason' => $manager->allowsHumanService($webhook->workspace_id, $origin) ? 'human_service_authorized' : 'standard_eligibility']);
 
             return ['status' => $execution ? 'started' : 'blocked', 'flow_id' => $flowId];
         });

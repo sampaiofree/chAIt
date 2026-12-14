@@ -27,10 +27,12 @@ class ChatController extends Controller
     public function index(Request $request, Workspace $workspace, ChatProjection $projection): JsonResponse
     {
         $this->ensureWorkspaceAccess($request->user(), $workspace);
-        $tagIds = $request->validate([
+        $validated = $request->validate([
+            'window_24h' => ['sometimes', Rule::in(['all', 'active', 'inactive'])],
             'tag_ids' => ['sometimes', 'array'],
             'tag_ids.*' => ['integer', 'distinct', Rule::exists('tags', 'id')->where('workspace_id', $workspace->id)],
-        ])['tag_ids'] ?? [];
+        ]);
+        $tagIds = $validated['tag_ids'] ?? [];
         $connection = UazapiConnection::where('workspace_id', $workspace->id)->first();
         if (! $connection) {
             return response()->json(['counts' => ['all' => 0, 'mine' => 0, 'unassigned' => 0], 'data' => [], 'selected_thread' => null, 'next_cursor' => null, 'end_cursor' => null]);
@@ -60,6 +62,14 @@ class ChatController extends Controller
                 }
             });
         }
+        $cutoff = now()->utc()->subHours(24);
+        match ($validated['window_24h'] ?? 'all') {
+            'active' => $query->where('last_inbound_at', '>', $cutoff),
+            'inactive' => $query->where(function ($query) use ($cutoff) {
+                $query->whereNull('last_inbound_at')->orWhere('last_inbound_at', '<=', $cutoff);
+            }),
+            default => null,
+        };
         $counts = [
             'all' => (clone $query)->count(),
             'mine' => (clone $query)->where('assigned_to_user_id', $request->user()->id)->count(),

@@ -8,6 +8,7 @@ use App\Models\FlowAiMessage;
 use App\Models\FlowAiRun;
 use App\Models\FlowDraftSession;
 use App\Models\Workspace;
+use App\Services\Campaigns\CampaignService;
 use App\Services\Flows\ContactTemplate;
 use App\Services\Flows\FlowAiOutputs;
 use App\Services\Flows\FlowEditLock;
@@ -23,6 +24,7 @@ class DraftSessionService
         return DB::transaction(function () use ($flow, $callback) {
             Workspace::whereKey($flow->workspace_id)->lockForUpdate()->firstOrFail();
             $flow = Flow::where('workspace_id', $flow->workspace_id)->whereKey($flow->id)->lockForUpdate()->firstOrFail();
+            app(CampaignService::class)->assertFlowAvailable($flow);
 
             return $callback($flow);
         }, 3);

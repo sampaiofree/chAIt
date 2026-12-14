@@ -59,6 +59,7 @@ const snapshot = ref(props.webhook);
 const form = reactive({
     name: props.webhook.name,
     status: props.webhook.status,
+    allowDuringHumanService: props.webhook.allow_during_human_service,
     mappings: props.webhook.mappings.map((m) => ({
         source: JSON.stringify(m.source_path),
         target: `${m.target_kind}:${m.target}`,
@@ -124,6 +125,7 @@ function configuration() {
     return {
         name: form.name,
         status: form.status,
+        allow_during_human_service: form.allowDuringHumanService,
         mappings: form.mappings.map((m) => {
             const [kind, target] = m.target.split(':');
             return {
@@ -428,7 +430,9 @@ onBeforeUnmount(() => {
                         ></label
                     >
                 </div>
-                <AppNotice v-if="notice" :key="notice" variant="success">{{ notice }}</AppNotice>
+                <AppNotice v-if="notice" :key="notice" variant="success">{{
+                    notice
+                }}</AppNotice>
                 <AppNotice v-if="error" :key="error" variant="error">
                     <p>{{ error }}</p>
                     <p v-for="(message, key) in errors" :key="key">
@@ -436,6 +440,27 @@ onBeforeUnmount(() => {
                     </p>
                 </AppNotice>
                 <fieldset :disabled="working">
+                    <section class="section">
+                        <label class="checkbox">
+                            <input
+                                v-model="form.allowDuringHumanService"
+                                type="checkbox"
+                                role="switch"
+                                aria-describedby="human-service-help"
+                            />
+                            Executar durante atendimento humano
+                        </label>
+                        <p id="human-service-help">
+                            Permite executar o fluxo vinculado a este webhook
+                            mesmo quando o contato estiver com um atendimento
+                            humano em aberto.
+                        </p>
+                        <span
+                            v-if="errors.allow_during_human_service"
+                            class="form-error"
+                            >{{ errors.allow_during_human_service }}</span
+                        >
+                    </section>
                     <section class="section">
                         <h2>1. URL do Webhook</h2>
                         <p>
@@ -680,11 +705,7 @@ onBeforeUnmount(() => {
                             maiúsculas e tipos. O primeiro fluxo correspondente
                             será iniciado.
                         </p>
-                        <AppNotice
-                            v-if="conflicts.length"
-
-
-                         variant="warning">
+                        <AppNotice v-if="conflicts.length" variant="warning">
                             Ações opostas para {{ conflicts.join(', ') }}.
                             Quando ambas ocorrerem, a última regra prevalece.
                         </AppNotice>
@@ -923,7 +944,9 @@ onBeforeUnmount(() => {
             </form>
             <details class="receipts">
                 <summary>Últimos recebimentos e simulações</summary>
-                <AppNotice v-if="pollError" :key="pollError" variant="error">{{ pollError }}</AppNotice>
+                <AppNotice v-if="pollError" :key="pollError" variant="error">{{
+                    pollError
+                }}</AppNotice>
                 <p v-if="!snapshot.receipts.length">
                     Nenhum recebimento registrado.
                 </p>

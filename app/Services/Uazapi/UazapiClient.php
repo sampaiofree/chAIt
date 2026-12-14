@@ -2,7 +2,9 @@
 
 namespace App\Services\Uazapi;
 
+use App\Models\FlowExecution;
 use App\Models\UazapiConnection;
+use App\Services\Campaigns\CampaignEligibility;
 use App\Services\Chat\ChatConnectionAccess;
 use App\Services\Chat\ChatOperations;
 use App\Services\Chat\MessagePersistenceService;
@@ -237,6 +239,11 @@ class UazapiClient
 
     private function withHistory(UazapiConnection $connection, string $to, array $intent, callable $send): array
     {
+        $executionId = app(TransportContext::class)->executionId;
+        if ($executionId) {
+            $execution = FlowExecution::find($executionId);
+            abort_if($execution && ! app(CampaignEligibility::class)->canSend($execution), 409, 'Autorização da campanha revogada.');
+        }
         $intent['messageTimestamp'] ??= now()->getTimestampMs();
         $persistence = app(MessagePersistenceService::class);
         $persistence->sent($connection, $to, [...$intent, 'status' => 'queued']);

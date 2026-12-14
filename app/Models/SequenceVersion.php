@@ -9,6 +9,11 @@ class SequenceVersion extends Model
 {
     protected $guarded = [];
 
+    protected function casts(): array
+    {
+        return ['only_within_24h' => 'boolean'];
+    }
+
     public function steps(): HasMany
     {
         return $this->hasMany(SequenceStep::class)->orderBy('position');

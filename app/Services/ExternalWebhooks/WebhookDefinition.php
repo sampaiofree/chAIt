@@ -15,6 +15,7 @@ class WebhookDefinition
         $data = Validator::make($input, [
             'name' => ['required', 'string', 'max:120'],
             'status' => ['required', Rule::in(['test', 'active'])],
+            'allow_during_human_service' => ['sometimes', 'boolean'],
             'mappings' => ['present', 'array', 'list', 'max:1000'],
             'mappings.*' => ['required', 'array:source_path,target_kind,target'],
             'mappings.*.source_path' => ['required', 'array', 'list', 'min:1', 'max:32'],

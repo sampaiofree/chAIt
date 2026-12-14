@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\Workspace;
 
-use App\Enums\WorkspaceRole;
 use App\Http\Controllers\Concerns\EnsuresWorkspaceAccess;
 use App\Http\Controllers\Controller;
 use App\Models\AutomationContext;
@@ -65,7 +64,7 @@ class SequenceController extends Controller
         $name = trim($data['name']);
         abort_if($name === '', 422, 'Informe o nome da sequência.');
         $sequence = Sequence::create(['workspace_id' => $workspace->id, 'name' => $name, 'created_by_user_id' => $request->user()->id,
-            'draft' => ['name' => $name, 'timezone' => 'America/Sao_Paulo', 'steps' => []]]);
+            'draft' => ['name' => $name, 'timezone' => 'America/Sao_Paulo', 'only_within_24h' => false, 'steps' => []]]);
         $audit->record($workspace, 'sequence.created', $request->user(), $sequence);
 
         return response()->json(['data' => $sequence], 201);

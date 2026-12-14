@@ -13,9 +13,9 @@ use App\Models\FlowAsset;
 use App\Models\FlowExecution;
 use App\Models\FlowVersion;
 use App\Models\Sequence;
-use App\Models\Thread;
 use App\Models\ThreadAssignment;
 use App\Models\UazapiConnection;
+use App\Services\Campaigns\CampaignEligibility;
 use App\Services\Chat\ChatOperations;
 use App\Services\Sequences\SequenceEnrollmentService;
 use App\Services\Uazapi\UazapiClient;
@@ -399,17 +399,15 @@ class FlowRuntime
 
     public function isPaused(FlowExecution $execution): bool
     {
-        if (! Flow::whereKey($execution->flow_id)->where('is_active', true)->exists()) {
+        if (! Flow::whereKey($execution->flow_id)->where('is_active', true)->exists() || ! app(CampaignEligibility::class)->canSend($execution)) {
             return true;
         }
         DB::table('automation_pauses')->where('uazapi_connection_id', $execution->uazapi_connection_id)->where('contact_id', $execution->contact_id)
             ->whereNull('released_at')->whereNotNull('expires_at')->where('expires_at', '<=', now())->update(['released_at' => now(), 'updated_at' => now()]);
-        $manual = DB::table('automation_pauses')->where('uazapi_connection_id', $execution->uazapi_connection_id)->where('contact_id', $execution->contact_id)
-            ->whereNull('released_at')->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))->exists();
-        $thread = Thread::query()->find($execution->thread_id);
-        $human = in_array($thread?->status, ['open', 'in_progress'], true) && $thread?->human_opened_at !== null;
 
-        return $manual || $human;
+        return app(FlowExecutionManager::class)->pauseBlockers(
+            $execution->workspace_id, $execution->uazapi_connection_id, $execution->contact_id, $execution->context ?? [],
+        ) !== [];
     }
 
     public function pause(FlowExecution $execution, string $reason, $expiresAt): void

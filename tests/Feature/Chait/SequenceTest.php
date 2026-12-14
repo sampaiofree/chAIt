@@ -526,3 +526,74 @@ test('inactivating an executing sequence step schedules the next wait', function
         ->and($enrollment->fresh()->nextStep->position)->toBe(1)
         ->and($enrollment->fresh()->due_at->equalTo(now()->addHours(2)))->toBeTrue();
 });
+
+test('published inbound window setting preserves existing enrollment versions', function () {
+    $f = sequenceFixture();
+    $old = sequenceEnroll($f);
+    $service = app(SequenceDefinitionService::class);
+    $sequence = $f['sequence'];
+    $draft = array_merge($sequence->draft, ['only_within_24h' => true]);
+    $service->save($sequence, $f['workspace'], $draft, $sequence->revision);
+    $version = $service->publish($sequence->fresh(), $f['workspace'], $f['user'], $sequence->fresh()->revision);
+    expect($version->only_within_24h)->toBeTrue()
+        ->and($sequence->fresh()->draft['only_within_24h'])->toBeTrue()
+        ->and($old->version->only_within_24h)->toBeFalse();
+    expect(fn () => $service->validate($f['workspace'], array_merge($draft, ['only_within_24h' => 'invalid'])))
+        ->toThrow(ValidationException::class);
+});
+
+test('sequence window checks current inbound time before dispatch and terminates safely', function (?int $age, bool $enabled, bool $allowed) {
+    $f = sequenceFixture();
+    $f['sequence']->publishedVersion->update(['only_within_24h' => $enabled]);
+    $f['thread']->update(['last_inbound_at' => $age === null ? null : now()->subHours($age), 'last_message_at' => now(), 'last_message_direction' => 'outbound']);
+    $enrollment = sequenceEnroll($f);
+    $this->travel(60)->seconds();
+    $f['thread']->update(['last_inbound_at' => $age === null ? null : now()->subHours($age)]);
+    $scheduler = app(SequenceScheduler::class);
+    $scheduler->execute($enrollment->id, $enrollment->fresh()->generation);
+    if ($allowed) {
+        expect($enrollment->fresh()->status)->toBe('running_step');
+    } else {
+        expect($enrollment->fresh()->status)->toBe('completed')
+            ->and($enrollment->fresh()->terminal_reason)->toBe('outside_24h_window')
+            ->and($enrollment->fresh()->next_step_id)->toBeNull()
+            ->and(AutomationContext::where('current_enrollment_id', $enrollment->id)->exists())->toBeFalse();
+        expect(FlowExecution::where('sequence_enrollment_id', $enrollment->id)->exists())->toBeFalse();
+        $f['thread']->update(['last_inbound_at' => now()]);
+        $scheduler->execute($enrollment->id, $enrollment->generation);
+        $scheduler->tick();
+        expect(FlowExecution::where('sequence_enrollment_id', $enrollment->id)->exists())->toBeFalse();
+    }
+})->with([[23, true, true], [24, true, false], [25, true, false], [null, true, false], [25, false, true]]);
+
+test('sequence window is renewed before dispatch and checked again for the next step', function () {
+    $f = sequenceFixture();
+    $f['sequence']->publishedVersion->update(['only_within_24h' => true]);
+    $f['thread']->update(['last_inbound_at' => now()->subHours(25)]);
+    $enrollment = sequenceEnroll($f);
+    $this->travel(60)->seconds();
+    $f['thread']->update(['last_inbound_at' => now()]);
+    $scheduler = app(SequenceScheduler::class);
+    $scheduler->execute($enrollment->id, $enrollment->fresh()->generation);
+    $execution = FlowExecution::findOrFail($enrollment->fresh()->current_step_execution_id);
+    app(FlowRuntime::class)->finish($execution, 'completed');
+    $context = AutomationContext::where('current_enrollment_id', $enrollment->id)->firstOrFail();
+    $scheduler->reconcile($context);
+    $this->travel(25)->hours();
+    $scheduler->execute($enrollment->id, $enrollment->fresh()->generation);
+    expect($enrollment->fresh()->terminal_reason)->toBe('outside_24h_window')
+        ->and(FlowExecution::where('sequence_enrollment_id', $enrollment->id)->count())->toBe(1);
+});
+
+test('sequence window cannot use a conversation from another workspace', function () {
+    $f = sequenceFixture();
+    $foreign = sequenceFixture();
+    $foreign['thread']->update(['last_inbound_at' => now()]);
+    $f['sequence']->publishedVersion->update(['only_within_24h' => true]);
+    $enrollment = sequenceEnroll($f);
+    $enrollment->update(['thread_id' => $foreign['thread']->id]);
+    $this->travel(60)->seconds();
+    app(SequenceScheduler::class)->execute($enrollment->id, $enrollment->fresh()->generation);
+    expect($enrollment->fresh()->terminal_reason)->toBe('outside_24h_window')
+        ->and(FlowExecution::count())->toBe(0);
+});

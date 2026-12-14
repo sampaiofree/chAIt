@@ -8,6 +8,7 @@ use App\Models\ExternalWebhookReceipt;
 use App\Models\FlowExecution;
 use App\Models\UazapiConnection;
 use App\Services\AgencyRegistrations\AccessEmailDelivery;
+use App\Services\Campaigns\CampaignScheduler;
 use App\Services\Chat\ChatConnectionAccess;
 use App\Services\Chat\ChatMaintenance;
 use App\Services\Flows\FlowAssetCleanup;
@@ -162,3 +163,9 @@ Artisan::command('flows:cleanup-assets', function () {
 Schedule::command('flows:cleanup-assets')->everyMinute()->withoutOverlapping();
 
 Schedule::call(fn () => app(ChatConnectionAccess::class)->schedule())->everyMinute()->name('chat-active-connections')->withoutOverlapping();
+
+Artisan::command('campaigns:tick', function () {
+    $count = app(CampaignScheduler::class)->tick();
+    $this->info("Workspaces encaminhados: {$count}");
+})->purpose('Processa campanhas elegíveis e recupera notificações de início');
+Schedule::command('campaigns:tick')->everySecond()->withoutOverlapping();

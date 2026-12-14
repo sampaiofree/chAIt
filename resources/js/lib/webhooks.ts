@@ -30,6 +30,7 @@ export type WebhookSnapshot = {
     id: number;
     name: string;
     status: 'test' | 'active';
+    allow_during_human_service: boolean;
     url: string;
     mappings: WebhookMapping[];
     tag_rules: WebhookRule[];

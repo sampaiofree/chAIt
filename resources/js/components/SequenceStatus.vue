@@ -20,7 +20,13 @@ function date(value: string, timezone: string) {
 <template>
     <div class="sequence-status">
         <strong>{{ enrollment.name }}</strong>
-        <p>{{ sequenceStates[enrollment.status] ?? enrollment.status }}</p>
+        <p>
+            {{
+                enrollment.terminal_reason === 'outside_24h_window'
+                    ? 'Encerrada: fora da janela de 24h'
+                    : (sequenceStates[enrollment.status] ?? enrollment.status)
+            }}
+        </p>
         <p v-if="enrollment.flow_name">
             Etapa {{ (enrollment.step_position ?? 0) + 1 }} ·
             {{ enrollment.flow_name }}

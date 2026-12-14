@@ -46,6 +46,9 @@ class FlowAutomationControl
             $active = FlowExecution::query()->where('contact_id', $thread->contact_id)->where('uazapi_connection_id', $connectionId)
                 ->whereIn('status', ['running', 'waiting_reply', 'waiting_ai', 'waiting_menu'])->lockForUpdate()->get();
             foreach ($active as $execution) {
+                if (app(FlowExecutionManager::class)->allowsHumanService($execution->workspace_id, $execution->context ?? [])) {
+                    continue;
+                }
                 app(FlowRuntime::class)->finish($execution, 'interrupted', 'Atendimento humano iniciado.');
             }
             $exists = DB::table('automation_pauses')->where('uazapi_connection_id', $connectionId)->where('contact_id', $thread->contact_id)

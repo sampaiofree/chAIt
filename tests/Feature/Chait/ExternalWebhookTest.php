@@ -1,7 +1,9 @@
 <?php
 
 use App\Jobs\Chat\ProcessInboundEvent;
+use App\Jobs\ExpireFlowWait;
 use App\Jobs\ProcessFlowExecution;
+use App\Jobs\ProcessFlowMenu;
 use App\Models\Contact;
 use App\Models\ContactChannel;
 use App\Models\ContactCustomFieldValue;
@@ -18,7 +20,13 @@ use App\Services\Contacts\InternationalPhone;
 use App\Services\ExternalWebhooks\PayloadFields;
 use App\Services\ExternalWebhooks\WebhookFailure;
 use App\Services\ExternalWebhooks\WebhookFlowStarter;
+use App\Services\Flows\FlowAutomationControl;
+use App\Services\Flows\FlowExecutionManager;
+use App\Services\Flows\FlowInboundProcessor;
+use App\Services\Flows\FlowMenuRuntime;
+use App\Services\Flows\FlowMessageGrouping;
 use App\Services\Flows\FlowRuntime;
+use App\Services\Uazapi\UazapiClient;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -587,4 +595,172 @@ test('webhook recovery dispatches the existing execution without restarting CRM 
     Queue::fake();
     $this->artisan('webhooks:recover-flows')->assertSuccessful();
     Queue::assertNothingPushed();
+});
+
+function humanWebhookFixture(string $status = 'open', bool $allow = true): array
+{
+    Queue::fake();
+    [$user, $workspace, $webhook, $endpoint] = externalFixture();
+    $connection = UazapiConnection::factory()->create(['workspace_id' => $workspace->id]);
+    [$flow, $version] = webhookPublishedFlow($workspace);
+    $contact = Contact::factory()->create(['workspace_id' => $workspace->id, 'phone' => '5527999999999']);
+    $thread = Thread::factory()->create(['workspace_id' => $workspace->id, 'uazapi_connection_id' => $connection->id,
+        'contact_id' => $contact->id, 'status' => $status, 'human_opened_at' => in_array($status, ['open', 'in_progress']) ? now() : null,
+        'assigned_to_user_id' => $user->id]);
+    externalActivate($webhook, [], [['condition' => null, 'add' => [], 'remove' => [], 'flow_id' => $flow->id]]);
+    $webhook->update(['allow_during_human_service' => $allow]);
+
+    return compact('user', 'workspace', 'webhook', 'endpoint', 'connection', 'flow', 'version', 'contact', 'thread');
+}
+
+test('human service permission defaults to false and is saved independently per webhook', function () {
+    [$user, , $webhook, $endpoint] = externalFixture();
+    [, , $other] = externalFixture();
+    expect($webhook->fresh()->allow_during_human_service)->toBeFalse();
+    $base = ['name' => 'Compras', 'status' => 'test', 'mappings' => [], 'tag_rules' => []];
+    $this->actingAs($user)->putJson($endpoint, $base + ['allow_during_human_service' => true])
+        ->assertOk()->assertJsonPath('data.allow_during_human_service', true);
+    expect($other->fresh()->allow_during_human_service)->toBeFalse();
+    $this->putJson($endpoint, $base + ['allow_during_human_service' => 'invalid'])->assertUnprocessable();
+    $this->putJson($endpoint, $base + ['allow_during_human_service' => false])
+        ->assertOk()->assertJsonPath('data.allow_during_human_service', false);
+});
+
+test('webhook authorization respects the attendance matrix and preserves global state', function (string $status, bool $allow) {
+    extract(humanWebhookFixture($status, $allow));
+    $before = $thread->fresh()->getAttributes();
+    if (in_array($status, ['open', 'in_progress'])) {
+        app(FlowAutomationControl::class)->humanOpened($thread);
+    }
+    $pauses = DB::table('automation_pauses')->get()->toJson();
+    $this->postJson(externalReceiveUrl($webhook), ['phone' => $contact->phone, 'event_id' => 'payment-1'])->assertOk();
+    $blocked = ! $allow && in_array($status, ['open', 'in_progress']);
+    expect(FlowExecution::count())->toBe($blocked ? 0 : 1)
+        ->and($webhook->receipts()->sole()->flow_result['status'])->toBe($blocked ? 'human' : 'started');
+    if (! $blocked) {
+        $execution = FlowExecution::sole();
+        expect($execution->context['external_webhook_id'])->toBe($webhook->id)
+            ->and(app(FlowRuntime::class)->canSend($execution))->toBeTrue();
+        app(FlowRuntime::class)->run($execution->id);
+        expect($execution->fresh()->status)->toBe('completed');
+    }
+    expect($thread->fresh()->getAttributes())->toBe($before)
+        ->and(DB::table('automation_pauses')->get()->toJson())->toBe($pauses);
+    $this->postJson(externalReceiveUrl($webhook), ['phone' => $contact->phone, 'event_id' => 'payment-1'])
+        ->assertOk()->assertJsonPath('duplicate', true);
+    expect(FlowExecution::count())->toBe($blocked ? 0 : 1);
+})->with([
+    ['bot', false], ['bot', true], ['open', false], ['open', true],
+    ['in_progress', false], ['in_progress', true], ['completed', false], ['completed', true],
+]);
+
+test('manual pause blocks even authorized webhooks and preserves any previous execution', function () {
+    extract(humanWebhookFixture('bot'));
+    $old = app(FlowRuntime::class)->start($version, $contact->id, $thread->id, $connection, 'test');
+    DB::table('automation_pauses')->insert(['workspace_id' => $workspace->id, 'uazapi_connection_id' => $connection->id,
+        'contact_id' => $contact->id, 'reason' => 'manual', 'created_at' => now(), 'updated_at' => now()]);
+    $this->postJson(externalReceiveUrl($webhook), ['phone' => $contact->phone])->assertOk();
+    expect($webhook->receipts()->sole()->flow_result['status'])->toBe('paused')
+        ->and($old->fresh()->status)->toBe('running')->and(FlowExecution::count())->toBe(1);
+});
+
+test('authorized delayed jobs revalidate current webhook permission and pauses before sending', function (string $change) {
+    extract(humanWebhookFixture());
+    $graph = ['nodes' => [
+        ['id' => 'start', 'type' => 'start', 'data' => []],
+        ['id' => 'content', 'type' => 'content', 'data' => ['items' => [
+            ['id' => 'delay', 'kind' => 'delay', 'seconds' => 5, 'presence' => 'none'],
+            ['id' => 'message', 'kind' => 'text', 'text' => 'Pagamento confirmado'],
+        ]]],
+    ], 'edges' => [['id' => 'edge', 'source' => 'start', 'sourceHandle' => 'next', 'target' => 'content']]];
+    $version->update(['graph' => $graph]);
+    $this->postJson(externalReceiveUrl($webhook), ['phone' => $contact->phone])->assertOk();
+    $execution = FlowExecution::sole();
+    $runtime = app(FlowRuntime::class);
+    (new ProcessFlowExecution($execution->id))->handle($runtime);
+    expect($execution->fresh()->context)->toHaveKey('resume_at');
+    if ($change === 'revoke') {
+        $webhook->update(['allow_during_human_service' => false]);
+    } elseif ($change === 'disable') {
+        $webhook->update(['status' => 'test']);
+    } elseif ($change === 'manual') {
+        app(FlowAutomationControl::class)->pause($thread, $user->id, null);
+    } elseif ($change === 'human_reopened') {
+        app(FlowAutomationControl::class)->humanOpened($thread);
+    }
+    $allowed = in_array($change, ['none', 'human_reopened']);
+    $client = $this->mock(UazapiClient::class);
+    if ($allowed) {
+        $client->shouldReceive('sendText')->once()->andReturn(['id' => 'payment-message', 'status' => 'Sent']);
+    } else {
+        $client->shouldNotReceive('sendText');
+    }
+    $this->travel(6)->seconds();
+    (new ProcessFlowExecution($execution->id))->handle($runtime);
+    if ($allowed) {
+        (new ProcessFlowExecution($execution->id))->handle($runtime);
+    }
+    expect($execution->fresh()->status)->toBe($allowed ? 'completed' : 'interrupted')
+        ->and($thread->fresh()->status)->toBe('open')->and($thread->assigned_to_user_id)->toBe($user->id);
+})->with(['none', 'revoke', 'disable', 'manual', 'human_reopened']);
+
+test('authorized webhook replaces previous flow and stale jobs cannot resume it', function () {
+    extract(humanWebhookFixture('bot'));
+    $runtime = app(FlowRuntime::class);
+    $old = $runtime->start($version, $contact->id, $thread->id, $connection, 'test');
+    $field = $workspace->contactCustomFields()->create(['name' => 'Resposta', 'type' => 'text']);
+    $waitId = DB::table('flow_waits')->insertGetId(['workspace_id' => $workspace->id, 'flow_execution_id' => $old->id,
+        'node_id' => 'wait', 'field_id' => $field->id, 'expires_at' => now()->subSecond(), 'created_at' => now(), 'updated_at' => now()]);
+    $menuId = DB::table('flow_menu_waits')->insertGetId(['workspace_id' => $workspace->id, 'flow_execution_id' => $old->id,
+        'node_id' => 'menu', 'selection_token' => (string) str()->uuid(), 'effective_format' => 'text', 'retry_queue' => '[]',
+        'created_at' => now(), 'updated_at' => now()]);
+    $old->update(['status' => 'waiting_reply']);
+    $thread->update(['status' => 'open', 'human_opened_at' => now()]);
+    $this->postJson(externalReceiveUrl($webhook), ['phone' => $contact->phone])->assertOk();
+    $new = FlowExecution::latest('id')->first();
+    expect($old->fresh()->status)->toBe('interrupted')->and($old->fresh()->terminal_reason)->toBe('webhook')
+        ->and(DB::table('flow_waits')->where('id', $waitId)->value('status'))->toBe('cancelled')
+        ->and(DB::table('flow_menu_waits')->where('id', $menuId)->value('status'))->toBe('cancelled');
+    (new ProcessFlowExecution($old->id))->handle($runtime);
+    (new ExpireFlowWait($waitId))->handle();
+    (new ProcessFlowMenu($menuId))->handle(app(FlowMenuRuntime::class));
+    expect($old->fresh()->status)->toBe('interrupted')
+        ->and(FlowExecution::whereIn('status', FlowExecutionManager::ACTIVE)->pluck('id')->all())->toBe([$new->id]);
+});
+
+test('webhook permission is inherited by flow jumps and cannot cross workspaces', function () {
+    extract(humanWebhookFixture());
+    $this->postJson(externalReceiveUrl($webhook), ['phone' => $contact->phone])->assertOk();
+    $execution = FlowExecution::sole();
+    app(FlowExecutionManager::class)->handoff($execution, $version);
+    $next = FlowExecution::latest('id')->first();
+    expect(app(FlowRuntime::class)->canSend($next))->toBeTrue()
+        ->and($next->context['external_webhook_id'])->toBe($webhook->id);
+    [, , $foreign] = externalFixture();
+    $foreign->update(['status' => 'active', 'allow_during_human_service' => true]);
+    $next->update(['context' => ['external_webhook_id' => $foreign->id, 'allow_during_human_service' => true]]);
+    expect(app(FlowRuntime::class)->canSend($next))->toBeFalse();
+});
+
+test('only the authorized flow consumes replies and conventional triggers remain blocked during human service', function () {
+    extract(humanWebhookFixture());
+    $this->postJson(externalReceiveUrl($webhook), ['phone' => $contact->phone])->assertOk();
+    $execution = FlowExecution::sole();
+    $execution->update(['status' => 'waiting_reply']);
+    $field = $workspace->contactCustomFields()->create(['name' => 'Resposta', 'type' => 'text']);
+    DB::table('flow_waits')->insert(['workspace_id' => $workspace->id, 'flow_execution_id' => $execution->id,
+        'node_id' => 'wait', 'field_id' => $field->id, 'expires_at' => now()->addMinute(), 'created_at' => now(), 'updated_at' => now()]);
+    DB::table('flow_keyword_triggers')->insert(['workspace_id' => $workspace->id, 'uazapi_connection_id' => $connection->id,
+        'flow_id' => $flow->id, 'term' => 'Comprar', 'operator' => 'exact', 'interrupt_active' => true, 'position' => 0,
+        'created_at' => now(), 'updated_at' => now()]);
+    DB::table('flow_trigger_settings')->insert(['workspace_id' => $workspace->id, 'uazapi_connection_id' => $connection->id,
+        'welcome_flow_id' => $flow->id, 'default_flow_id' => $flow->id, 'created_at' => now(), 'updated_at' => now()]);
+    $this->partialMock(FlowMessageGrouping::class)->shouldReceive('receive')->once();
+    $processor = app(FlowInboundProcessor::class);
+    $processor->handle($connection, $thread, ['id' => 'reply-1', 'text' => 'Comprar']);
+    expect($execution->fresh()->status)->toBe('waiting_reply')->and(FlowExecution::count())->toBe(1);
+    app(FlowRuntime::class)->finish($execution, 'completed');
+    $processor->handle($connection, $thread, ['id' => 'reply-2', 'text' => 'Comprar']);
+    $processor->handle($connection, $thread, ['id' => 'reply-3', 'text' => 'Outra mensagem']);
+    expect(FlowExecution::count())->toBe(1)->and($thread->fresh()->status)->toBe('open');
 });

@@ -28,7 +28,12 @@ type EditorStep = SavedStep & {
     amount: number | null;
     unit: number;
 };
-type Draft = { name: string; timezone: string; steps: SavedStep[] };
+type Draft = {
+    name: string;
+    timezone: string;
+    only_within_24h?: boolean;
+    steps: SavedStep[];
+};
 const props = defineProps<{
     workspace: { id: number; name: string };
     sequence: {
@@ -47,6 +52,7 @@ const props = defineProps<{
 const draft = reactive({
     name: props.sequence.draft.name,
     timezone: props.sequence.draft.timezone,
+    only_within_24h: props.sequence.draft.only_within_24h ?? false,
     steps: props.sequence.draft.steps.map((step): EditorStep => {
         const seconds = step.delay_seconds;
         const unit =
@@ -77,6 +83,7 @@ function payload(): Draft {
     return {
         name: draft.name,
         timezone: draft.timezone,
+        only_within_24h: draft.only_within_24h,
         steps: draft.steps.map((step) => ({
             schedule_type: step.schedule_type,
             flow_id: step.flow_id,
@@ -161,7 +168,7 @@ async function save() {
     try {
         await saveDraft();
         noticeError.value = false;
-    notice.value = 'Rascunho salvo.';
+        notice.value = 'Rascunho salvo.';
     } catch (e) {
         handleError(e);
     } finally {
@@ -183,7 +190,7 @@ async function publish() {
         published.value = result.data.version;
         active.value = true;
         noticeError.value = false;
-    notice.value =
+        notice.value =
             'Sequência publicada. Novas inscrições usarão esta versão.';
         errors.value = {};
     } catch (e) {
@@ -210,7 +217,7 @@ async function toggle() {
         );
         active.value = !active.value;
         noticeError.value = false;
-    notice.value = active.value
+        notice.value = active.value
             ? 'Novas entradas liberadas.'
             : 'Novas entradas bloqueadas.';
     } catch (e) {
@@ -281,7 +288,12 @@ onBeforeUnmount(() => {
                 >
             </div>
         </header>
-        <AppNotice v-if="notice" :key="notice" :variant="noticeError ? 'error' : 'success'">{{ notice }}</AppNotice>
+        <AppNotice
+            v-if="notice"
+            :key="notice"
+            :variant="noticeError ? 'error' : 'success'"
+            >{{ notice }}</AppNotice
+        >
         <fieldset :disabled="busy" class="definition-fields">
             <label for="sequence-title"
                 >Nome da sequência<Input
@@ -314,6 +326,26 @@ onBeforeUnmount(() => {
                     {{ errors.timezone }}</small
                 ></label
             >
+            <label class="window-option" for="sequence-window">
+                <span>
+                    <input
+                        id="sequence-window"
+                        v-model="draft.only_within_24h"
+                        type="checkbox"
+                        aria-describedby="sequence-window-help"
+                    />
+                    Disparar somente dentro da janela de 24h
+                </span>
+                <small id="sequence-window-help"
+                    >Antes de cada etapa, verifica a última mensagem recebida do
+                    lead. Fora da janela, o lead sai da sequência sem disparar a
+                    etapa. Alterações valem após publicar, para novas
+                    participações.</small
+                >
+                <small v-if="errors.only_within_24h" class="error">{{
+                    errors.only_within_24h
+                }}</small>
+            </label>
         </fieldset>
         <div class="flow-search">
             <label for="sequence-flow-search"
@@ -537,6 +569,17 @@ label {
 }
 .definition-fields > label {
     align-content: start;
+}
+.window-option {
+    grid-column: 1 / -1;
+}
+.window-option > span {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.window-option input {
+    accent-color: var(--primary);
 }
 .flow-search {
     max-width: 400px;

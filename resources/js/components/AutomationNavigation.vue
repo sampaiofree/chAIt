@@ -1,6 +1,10 @@
 <script setup lang="ts">
-import { Link } from '@inertiajs/vue3';
-defineProps<{ workspaceId: number; active: 'keywords' | 'sequences' }>();
+import { Link, usePage } from '@inertiajs/vue3';
+const page = usePage<any>();
+defineProps<{
+    workspaceId: number;
+    active: 'keywords' | 'sequences' | 'campaigns';
+}>();
 </script>
 <template>
     <nav class="automation-tabs" aria-label="Automação">
@@ -13,6 +17,12 @@ defineProps<{ workspaceId: number; active: 'keywords' | 'sequences' }>();
             :href="`/workspaces/${workspaceId}/sequences`"
             :aria-current="active === 'sequences' ? 'page' : undefined"
             >Sequências</Link
+        >
+        <Link
+            v-if="page.props.canManageCampaigns"
+            :href="`/workspaces/${workspaceId}/campaigns`"
+            :aria-current="active === 'campaigns' ? 'page' : undefined"
+            >Campanhas</Link
         >
     </nav>
 </template>

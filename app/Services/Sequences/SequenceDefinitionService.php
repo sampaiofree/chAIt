@@ -21,6 +21,7 @@ class SequenceDefinitionService
     {
         $required = $publish ? 'required' : 'nullable';
         $data = Validator::make($input, [
+            'only_within_24h' => ['sometimes', 'boolean'],
             'name' => ['required', 'string', 'max:120'], 'timezone' => ['required', 'timezone'],
             'steps' => ['present', 'array', 'max:100', ...($publish ? ['min:1'] : [])],
             'steps.*.schedule_type' => ['required', 'in:interval,specific_datetime'],
@@ -39,6 +40,7 @@ class SequenceDefinitionService
             'steps.*.delay_seconds.integer' => 'Informe um intervalo em segundos inteiros.',
             'steps.*.scheduled_at.date_format' => 'Informe uma data e hora válidas.',
         ])->validate();
+        $data['only_within_24h'] = (bool) ($data['only_within_24h'] ?? false);
         $data['name'] = trim($data['name']);
         if ($data['name'] === '') {
             throw ValidationException::withMessages(['name' => 'Informe o nome da sequência.']);
@@ -89,6 +91,7 @@ class SequenceDefinitionService
             }
             $version = $sequence->versions()->create([
                 'workspace_id' => $workspace->id, 'version' => ((int) $sequence->versions()->max('version')) + 1,
+                'only_within_24h' => $data['only_within_24h'],
                 'name' => $data['name'], 'timezone' => $data['timezone'], 'published_by_user_id' => $user->id, 'published_at' => now(),
             ]);
             foreach ($versions as $flowId => $flowVersion) {

@@ -13,6 +13,7 @@ use App\Models\Sequence;
 use App\Models\SequenceEnrollment;
 use App\Models\UazapiConnection;
 use App\Models\Workspace;
+use App\Services\Campaigns\CampaignService;
 use App\Services\FlowAssistant\AssistantAccess;
 use App\Services\FlowAssistant\DraftSessionService;
 use App\Services\Flows\FlowCapabilities;
@@ -190,6 +191,7 @@ class FlowController extends Controller
         $assets = DB::transaction(function () use ($workspace, $flow) {
             Workspace::whereKey($workspace->id)->lockForUpdate()->firstOrFail();
             $model = $workspace->flows()->whereKey($flow)->lockForUpdate()->firstOrFail();
+            app(CampaignService::class)->assertFlowAvailable($model);
             if (DB::table('flow_trigger_settings')->where('workspace_id', $workspace->id)
                 ->where(fn ($query) => $query->where('welcome_flow_id', $model->id)->orWhere('default_flow_id', $model->id))->exists()
                 || DB::table('flow_keyword_triggers')->where('workspace_id', $workspace->id)->where('flow_id', $model->id)->exists()) {

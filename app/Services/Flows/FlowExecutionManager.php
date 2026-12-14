@@ -7,12 +7,14 @@ use App\Jobs\ProcessFlowExecution;
 use App\Jobs\StopFlowPresence;
 use App\Models\AutomationContext;
 use App\Models\Contact;
+use App\Models\ExternalWebhook;
 use App\Models\Flow;
 use App\Models\FlowExecution;
 use App\Models\FlowVersion;
 use App\Models\Thread;
 use App\Models\UazapiConnection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 class FlowExecutionManager
 {
@@ -40,23 +42,36 @@ class FlowExecutionManager
         }, 3);
     }
 
-    public function blockers(AutomationContext $context): array
+    /** Authorization belongs to the execution and must still be enabled on its webhook. */
+    public function allowsHumanService(int $workspaceId, array $origin): bool
     {
-        $reasons = [];
-        if ($context->active_execution_id) {
-            $reasons[] = 'flow';
-        }
-        $pauses = DB::table('automation_pauses')->where('workspace_id', $context->workspace_id)
-            ->where('uazapi_connection_id', $context->uazapi_connection_id)->where('contact_id', $context->contact_id)
+        return ($origin['allow_during_human_service'] ?? false) === true
+            && ! empty($origin['external_webhook_id'])
+            && ExternalWebhook::where('workspace_id', $workspaceId)->whereKey($origin['external_webhook_id'])
+                ->where('status', 'active')->where('allow_during_human_service', true)->exists();
+    }
+
+    public function pauseBlockers(int $workspaceId, int $connectionId, int $contactId, array $origin = []): array
+    {
+        $reasons = DB::table('automation_pauses')->where('workspace_id', $workspaceId)
+            ->where('uazapi_connection_id', $connectionId)->where('contact_id', $contactId)
             ->whereNull('released_at')->where(fn ($query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
             ->pluck('reason')->all();
-        $reasons = array_merge($reasons, $pauses);
-        if (Thread::where('workspace_id', $context->workspace_id)->where('uazapi_connection_id', $context->uazapi_connection_id)
-            ->where('contact_id', $context->contact_id)->whereIn('status', ['open', 'in_progress'])->whereNotNull('human_opened_at')->exists()) {
+        if (Thread::where('workspace_id', $workspaceId)->where('uazapi_connection_id', $connectionId)
+            ->where('contact_id', $contactId)->whereIn('status', ['open', 'in_progress'])->whereNotNull('human_opened_at')->exists()) {
             $reasons[] = 'human';
+        }
+        if (in_array('human', $reasons, true) && $this->allowsHumanService($workspaceId, $origin)) {
+            $reasons = array_diff($reasons, ['human']);
         }
 
         return array_values(array_unique($reasons));
+    }
+
+    public function blockers(AutomationContext $context, array $origin = []): array
+    {
+        return array_merge($context->active_execution_id ? ['flow'] : [],
+            $this->pauseBlockers($context->workspace_id, $context->uazapi_connection_id, $context->contact_id, $origin));
     }
 
     public function start(FlowVersion $version, int $contactId, int $threadId, UazapiConnection $connection, string $source, int $depth = 0, array $origin = []): ?FlowExecution
@@ -65,7 +80,7 @@ class FlowExecutionManager
             abort_unless($version->workspace_id === $context->workspace_id, 404);
             Thread::where('workspace_id', $context->workspace_id)->where('contact_id', $context->contact_id)
                 ->where('uazapi_connection_id', $context->uazapi_connection_id)->whereKey($threadId)->firstOrFail();
-            if ($this->blockers($context) !== []) {
+            if ($this->blockers($context, $source === 'webhook' ? $origin : []) !== []) {
                 return null;
             }
             $execution = $this->create($context, $version, $threadId, $source, $depth, $origin);
@@ -90,7 +105,8 @@ class FlowExecutionManager
             'workspace_id' => $context->workspace_id, 'flow_id' => $version->flow_id, 'flow_version_id' => $version->id,
             'contact_id' => $context->contact_id, 'thread_id' => $threadId, 'uazapi_connection_id' => $context->uazapi_connection_id,
             'status' => 'running', 'trigger_source' => $source, 'current_node_id' => $start['id'],
-            'context' => ['depth' => $depth], 'started_at' => now(),
+            'context' => ['depth' => $depth] + array_intersect_key($origin, array_flip(['external_webhook_id', 'allow_during_human_service'])) + (($origin['campaign_origin'] ?? isset($origin['campaign_lead_id'])) ? ['campaign_origin' => true] : []), 'started_at' => now(),
+            'campaign_lead_id' => $origin['campaign_lead_id'] ?? null,
             'sequence_enrollment_id' => $origin['sequence_enrollment_id'] ?? null,
             'sequence_step_id' => $origin['sequence_step_id'] ?? null, 'continued_from_id' => $origin['continued_from_id'] ?? null,
         ]);
@@ -114,6 +130,10 @@ class FlowExecutionManager
             }
             $execution->update(['status' => $status, 'finished_at' => now(), 'error_message' => $error, 'terminal_reason' => $reason]);
             $cleanup();
+            if ($webhookId = $execution->context['external_webhook_id'] ?? null) {
+                Log::info('Webhook flow finished.', ['webhook_id' => $webhookId, 'execution_id' => $execution->id,
+                    'contact_id' => $execution->contact_id, 'workspace_id' => $execution->workspace_id, 'status' => $status, 'reason' => $reason]);
+            }
             StopFlowPresence::dispatch($execution->id)->afterCommit();
             $context->update(['active_execution_id' => null]);
             $this->changed($context);
@@ -129,6 +149,8 @@ class FlowExecutionManager
             }
             abort_unless($target->workspace_id === $execution->workspace_id, 404);
             $next = $this->create($context, $target, $execution->thread_id, 'flow_jump', ((int) ($execution->context['depth'] ?? 0)) + 1, [
+                ...array_intersect_key($execution->context ?? [], array_flip(['external_webhook_id', 'allow_during_human_service'])),
+                'campaign_origin' => (bool) ($execution->context['campaign_origin'] ?? false),
                 'sequence_enrollment_id' => $execution->sequence_enrollment_id,
                 'sequence_step_id' => $execution->sequence_step_id, 'continued_from_id' => $execution->id,
             ]);

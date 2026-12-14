@@ -43,7 +43,7 @@ class ExternalWebhookController extends Controller
     private function snapshot(ExternalWebhook $webhook): array
     {
         return [
-            ...$this->summary($webhook), ...$webhook->only(['mappings', 'tag_rules', 'payload_fields', 'sample_received_at', 'capture_until']),
+            ...$this->summary($webhook), ...$webhook->only(['allow_during_human_service', 'mappings', 'tag_rules', 'payload_fields', 'sample_received_at', 'capture_until']),
             'sample_payload' => $webhook->sample_payload,
             'receipts' => $webhook->receipts()->latest('id')->limit(20)->get(['id', 'status', 'error_code', 'warnings', 'flow_result', 'duration_ms', 'created_at']),
         ];

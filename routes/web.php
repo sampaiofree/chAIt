@@ -10,6 +10,7 @@ use App\Http\Controllers\Auth\PublicRegistrationController;
 use App\Http\Controllers\Auth\TemporaryPasswordController;
 use App\Http\Controllers\Chat\ChatController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\Workspace\CampaignController;
 use App\Http\Controllers\Workspace\CurrentWorkspaceController;
 use App\Http\Controllers\Workspace\ExternalWebhookController;
 use App\Http\Controllers\Workspace\FlowAssistantController;
@@ -134,6 +135,14 @@ Route::middleware(['auth', 'verified', RequireConnectedChat::class])->group(func
 
         return response()->json([...$state, 'permissions_signature' => $member->chatPermissionsSignature(), 'revoked_draft_ids' => array_values(array_diff($ids, $visible))]);
     });
+    Route::prefix('workspaces/{workspace}/campaigns')->name('workspaces.campaigns.')->group(function () {
+        Route::get('/', [CampaignController::class, 'index'])->name('index');
+        Route::post('/preview', [CampaignController::class, 'preview'])->name('preview');
+        Route::post('/', [CampaignController::class, 'store'])->name('store');
+        Route::get('/{campaign}', [CampaignController::class, 'show'])->name('show');
+        Route::post('/{campaign}/{action}', [CampaignController::class, 'control'])->name('control');
+    });
+    Route::post('workspaces/{workspace}/leads/{lead}/campaign-authorization', [CampaignController::class, 'authorization']);
     Route::get('workspaces/{workspace}/leads', [LeadController::class, 'index'])->name('workspaces.leads.index');
     Route::post('workspaces/{workspace}/leads', [LeadController::class, 'store'])->name('workspaces.leads.store');
     Route::get('workspaces/{workspace}/leads/{lead}', [LeadController::class, 'show'])->name('workspaces.leads.show');

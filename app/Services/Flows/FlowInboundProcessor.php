@@ -66,17 +66,22 @@ class FlowInboundProcessor
                     ]);
                 }
                 $this->releaseExpiredPauses($connection, $contact->id);
-                if ($this->paused($connection, $contact->id, $thread)) {
-                    return;
-                }
-
+                $paused = app(FlowExecutionManager::class)->pauseBlockers($connection->workspace_id, $connection->id, $contact->id) !== [];
                 $active = FlowExecution::query()->where('contact_id', $contact->id)->where('uazapi_connection_id', $connection->id)
                     ->whereIn('status', ['running', 'waiting_reply', 'waiting_ai', 'waiting_menu'])->orderByDesc('id')->lockForUpdate()->first();
+                // Only the authorized execution may consume replies during human service.
+                if ($paused && (! $active || $this->runtime->isPaused($active))) {
+                    return;
+                }
+                $webhookPriority = $active && app(FlowExecutionManager::class)->allowsHumanService($active->workspace_id, $active->context ?? []);
                 $settings = DB::table('flow_trigger_settings')->where('uazapi_connection_id', $connection->id)->first();
                 $rules = DB::table('flow_keyword_triggers')->where('uazapi_connection_id', $connection->id)
                     ->whereIn('flow_id', Flow::where('workspace_id', $connection->workspace_id)->where('is_active', true)->select('id'))
                     ->orderBy('position')->get();
-                $eligible = $rules->filter(function ($rule) use ($text, $active): bool {
+                $eligible = $rules->filter(function ($rule) use ($text, $active, $paused, $webhookPriority): bool {
+                    if ($paused || $webhookPriority) {
+                        return false;
+                    }
                     if ($active && ! $rule->interrupt_active) {
                         return false;
                     }
@@ -206,13 +211,5 @@ class FlowInboundProcessor
     {
         DB::table('automation_pauses')->where('uazapi_connection_id', $connection->id)->where('contact_id', $contactId)->whereNull('released_at')
             ->whereNotNull('expires_at')->where('expires_at', '<=', now())->update(['released_at' => now(), 'updated_at' => now()]);
-    }
-
-    private function paused(UazapiConnection $connection, int $contactId, Thread $thread): bool
-    {
-        $manual = DB::table('automation_pauses')->where('uazapi_connection_id', $connection->id)->where('contact_id', $contactId)->whereNull('released_at')
-            ->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))->exists();
-
-        return $manual || (in_array($thread->status, ['open', 'in_progress'], true) && $thread->human_opened_at !== null);
     }
 }

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\Campaigns\CampaignService;
 use App\Services\Flows\FlowAssetCleanup;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -14,6 +15,7 @@ class Flow extends Model
     protected static function booted(): void
     {
         static::updating(function (self $flow) {
+            app(CampaignService::class)->assertFlowAvailable($flow);
             if ($flow->isDirty('graph')) {
                 $cleanup = app(FlowAssetCleanup::class);
                 $ids = $cleanup->ids($flow->graph);
@@ -23,6 +25,7 @@ class Flow extends Model
             }
         });
         static::deleting(function (self $flow) {
+            app(CampaignService::class)->assertFlowAvailable($flow);
             app(FlowAssetCleanup::class)->request($flow, FlowAsset::where('flow_id', $flow->id)->pluck('id')->all());
         });
     }

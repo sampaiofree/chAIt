@@ -71,9 +71,11 @@ const title = computed(() =>
                   ? 'Conversas'
                   : /\/leads(?:\/|\?|$)/.test(page.url)
                     ? 'Leads'
-                    : /\/sequences(?:\/|\?|$)|\/flow-triggers/.test(page.url)
-                      ? 'Automação'
-                      : 'Fluxos',
+                    : /\/campaigns(?:\/|\?|$)/.test(page.url)
+                      ? 'Campanhas'
+                      : /\/sequences(?:\/|\?|$)|\/flow-triggers/.test(page.url)
+                        ? 'Automação'
+                        : 'Fluxos',
 );
 watch(
     () => page.url,

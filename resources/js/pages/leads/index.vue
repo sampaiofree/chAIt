@@ -15,6 +15,8 @@ import { clearChatCache } from '@/lib/chatCache';
 import AppButton from '@/components/AppButton.vue';
 import AppSelect from '@/components/AppSelect.vue';
 import AppFormDialog from '@/components/AppFormDialog.vue';
+import LeadFilter from '@/components/LeadFilter.vue';
+import type { LeadFilterCatalog } from '@/lib/leadFilters';
 import LeadTagPicker from '@/components/LeadTagPicker.vue';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -92,9 +94,13 @@ const props = defineProps<{
     leads: any;
     filters: any;
     tags: any[];
+    filterCatalog: LeadFilterCatalog;
     canEdit: boolean;
 }>();
 const filters = reactive({
+    version: 1,
+    combine: 'and',
+    criteria: [],
     search: '',
     tag_mode: 'or',
     from: '',
@@ -114,6 +120,7 @@ const form = useForm({
 const creating = ref(false);
 const activeFilterCount = computed(
     () =>
+        Number(filters.criteria?.length || 0) +
         Number(Boolean(filters.from || filters.to)) +
         Number(Boolean(filters.tag_ids.length || filters.untagged)),
 );
@@ -129,6 +136,9 @@ function create() {
 }
 function clearFilters() {
     Object.assign(filters, {
+        version: 1,
+        combine: 'and',
+        criteria: [],
         search: '',
         tag_ids: [],
         tag_mode: 'or',
@@ -205,49 +215,11 @@ function search() {
                 class="leads-card leads-filter-panel"
                 aria-label="Filtros de leads"
             >
-                <div class="form-field">
-                    <label>Etiquetas</label
-                    ><LeadTagPicker v-model="filters.tag_ids" :tags="tags" />
-                </div>
-                <div class="form-fields">
-                    <div class="form-field">
-                        <label for="tag-mode">Combinar etiquetas</label
-                        ><AppSelect id="tag-mode" v-model="filters.tag_mode"
-                            ><option value="or">Qualquer etiqueta (OU)</option>
-                            <option value="and">
-                                Todas as etiquetas (E)
-                            </option></AppSelect
-                        >
-                    </div>
-                    <label class="form-checkbox"
-                        ><Checkbox
-                            :model-value="Boolean(filters.untagged)"
-                            @update:model-value="
-                                filters.untagged = $event === true
-                            "
-                        />Incluir leads sem etiqueta</label
-                    >
-                    <div class="leads-fields-grid">
-                        <div class="form-field">
-                            <label for="lead-from"
-                                >Cadastrados a partir de</label
-                            ><Input
-                                id="lead-from"
-                                v-model="filters.from"
-                                type="date"
-                            />
-                        </div>
-                        <div class="form-field">
-                            <label for="lead-to">Cadastrados até</label
-                            ><Input
-                                id="lead-to"
-                                v-model="filters.to"
-                                type="date"
-                                :min="filters.from || undefined"
-                            />
-                        </div>
-                    </div>
-                </div>
+                <LeadFilter
+                    :model-value="filters"
+                    @update:model-value="Object.assign(filters, $event)"
+                    :catalog="filterCatalog"
+                />
                 <div class="leads-filter-actions">
                     <AppButton variant="ghost" @click="clearFilters"
                         >Limpar filtros</AppButton

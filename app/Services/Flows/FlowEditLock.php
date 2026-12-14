@@ -4,6 +4,7 @@ namespace App\Services\Flows;
 
 use App\Models\Flow;
 use App\Models\User;
+use App\Services\Campaigns\CampaignService;
 use App\Services\FlowAssistant\DraftSessionService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -14,6 +15,7 @@ class FlowEditLock
     {
         return DB::transaction(function () use ($flow, $user, $token): array {
             $flow = Flow::whereKey($flow->id)->lockForUpdate()->firstOrFail();
+            app(CampaignService::class)->assertFlowAvailable($flow);
             $current = DB::table('flow_edit_locks')->where('flow_id', $flow->id)->first();
             if ($current && now()->lt($current->expires_at) && ($current->token !== $token || (int) $current->user_id !== $user->id)) {
                 $name = User::whereKey($current->user_id)->value('name');
@@ -44,6 +46,7 @@ class FlowEditLock
     // Caller holds the flow row lock when a write is performed.
     public function assertHeld(Flow $flow, ?string $token, ?int $userId = null): void
     {
+        app(CampaignService::class)->assertFlowAvailable($flow);
         abort_unless($this->held($flow, $token, $userId), 409, 'O bloqueio de edição expirou ou pertence a outra pessoa.');
     }
 

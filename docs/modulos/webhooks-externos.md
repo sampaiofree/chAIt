@@ -339,7 +339,7 @@ Validação desta mudança: 60 testes backend aprovados, tipos/build e formataç
 
 Cada regra pode selecionar um fluxo ativo e publicado, com ou sem operações de tags. As tags de todas as regras correspondentes são aplicadas; o fluxo escolhido é o da primeira regra correspondente que tiver fluxo. A simulação informa o fluxo escolhido sem executá-lo. Webhooks ativos impedem a desativação de fluxos referenciados.
 
-Após salvar o contato e as tags, o recebimento ativo usa a conexão WhatsApp do workspace e a versão publicada vigente. Se necessário, cria a conversa pela identidade do chat. Uma execução em andamento é interrompida para iniciar a nova; pausa de automação ou atendimento humano impede o disparo e preserva a execução existente. Falta de conexão, fluxo ou conversa também impede o disparo, sem desfazer a atualização do contato. O histórico registra o resultado, e o job da execução é enviado após o commit. Cada evento novo é um disparo; retransmissões com o mesmo `event_id` não reiniciam o fluxo, conforme seção 13.
+Após salvar o contato e as tags, o recebimento ativo usa a conexão WhatsApp do workspace e a versão publicada vigente. Se necessário, cria a conversa pela identidade do chat. Uma execução em andamento é interrompida para iniciar a nova, cancelando suas esperas, menus e sessões de IA; jobs pendentes da execução interrompida não podem retomá-la. Pausa manual sempre impede o disparo e preserva a execução existente. Atendimento humano também bloqueia por padrão, com a exceção individual descrita abaixo. Falta de conexão, fluxo ou conversa também impede o disparo, sem desfazer a atualização do contato. O histórico registra o resultado, e o job da execução é enviado após o commit. Cada evento novo é um disparo; retransmissões com o mesmo `event_id` não reiniciam o fluxo, conforme seção 13.
 
 
 ## 13. Idempotência por evento — 11/12/2026
@@ -377,3 +377,16 @@ Aplicar `php artisan migrate --force` antes de liberar o código aos receptores/
 Validação: `php artisan test --compact tests/Feature/Chait/ExternalWebhookTest.php`. O teste multiprocesso `tests/Concurrency/external-webhook-events.php` usa PostgreSQL descartável, com `APP_ENV=testing`, `DB_URL` vazio e banco `chait_webhook_test_*`, ou banco `chait_test` com `DB_SCHEMA=chait_webhook_test_*` isolado e migrations aplicadas. O teste coordena dois receptores no lock do banco e verifica um evento, um contato, uma execução e dois recibos, com exatamente uma resposta duplicada.
 
 Evidência local desta entrega: 64 testes backend aprovados (420 asserções), cobrindo Webhooks e o gerenciador de execuções. O teste multiprocesso em schema PostgreSQL descartável confirmou concorrência e falha após commit; Pint dos arquivos alterados aprovado. Não houve implantação nem validação de entrega real pela UAZAPI.
+
+
+### Execução durante atendimento humano
+
+Cada webhook possui o switch **Executar durante atendimento humano**, desativado por padrão, inclusive nos webhooks existentes. Quando ativado em um webhook ativo, permite executar seu fluxo com o contato aguardando atendimento ou em atendimento humano. Pausa manual continua bloqueando. O atendimento, seu status, o atendente responsável e as pausas globais são preservados.
+
+A execução guarda o identificador do webhook e a autorização recebida no disparo. O executor central verifica novamente a configuração vigente antes dos envios e continuações, incluindo atrasos, menus, IA e transportes em fila. Desativar a opção, colocar o webhook em Teste ou removê-lo revoga a exceção; diante de atendimento humano, o próximo processamento bloqueia a execução. Saltos para outro fluxo preservam a origem e a autorização da execução.
+
+Um novo evento autorizado tem prioridade: interrompe o fluxo anterior antes de iniciar o novo, sob os locks existentes do contato e contexto. Nunca permite dois fluxos ativos simultâneos. Eventos repetidos com o mesmo `event_id` mantêm a idempotência existente; sem esse identificador, não há garantia de deduplicação.
+
+Durante o atendimento humano, respostas podem continuar exclusivamente o fluxo autorizado. Palavras-chave, boas-vindas e resposta padrão permanecem bloqueadas, inclusive depois que ele termina. Uma palavra-chave também não interrompe um webhook com essa autorização vigente. A abertura posterior de atendimento humano preserva essa execução autorizada; pausa manual interrompe-a.
+
+Logs operacionais de início, bloqueio e término incluem IDs de webhook, contato e execução quando disponível, resultado e motivo, sem payloads ou credenciais. Implantação exige a migration `2026_12_14_000001_allow_webhooks_during_human_service` e atualização dos workers.

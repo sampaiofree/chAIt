@@ -75,6 +75,7 @@ class HandleInertiaRequests extends Middleware
                 ? $request->user()->canAccessWorkspace($request->user()->currentWorkspace, WorkspaceRole::Admin)
                 : false,
             'isSystemAdmin' => fn () => $request->user()?->isSystemAdmin() ?? false,
+            'canManageCampaigns' => $request->user()?->currentWorkspace && $request->user()->canAccessWorkspace($request->user()->currentWorkspace, WorkspaceRole::Admin),
             'canManageFlows' => fn () => $request->user()?->currentWorkspace
                 ? $request->user()->canManageFlows($request->user()->currentWorkspace)
                 : false,

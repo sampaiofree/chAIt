@@ -94,6 +94,7 @@ test('contact tag filters combine with search, assignment and open status in the
     $second = $f['workspace']->tags()->create(['name' => 'Segunda', 'color' => '#0f766e']);
     $foreign = User::factory()->create()->fresh()->currentWorkspace->tags()->create(['name' => 'Privada', 'color' => '#16a34a']);
     $f['thread']->contact->update(['display_name' => 'Alfa']);
+    $f['thread']->update(['last_inbound_at' => now()]);
     $f['thread']->contact->tags()->attach($first->id, ['workspace_id' => $f['workspace']->id]);
     $otherContact = Contact::factory()->create(['workspace_id' => $f['workspace']->id, 'display_name' => 'Beta']);
     $otherContact->tags()->attach($second->id, ['workspace_id' => $f['workspace']->id]);
@@ -102,12 +103,12 @@ test('contact tag filters combine with search, assignment and open status in the
 
     $both = $this->actingAs($f['user'])->getJson($url.'?'.http_build_query(['tag_ids' => [$first->id, $second->id]]))->assertOk();
     expect(collect($both->json('data'))->pluck('id')->sort()->values()->all())->toBe(collect([$f['thread']->id, $other->id])->sort()->values()->all());
-    $this->getJson($url.'?'.http_build_query(['tag_ids' => [$first->id, $second->id], 'assignment' => 'mine', 'status' => 'open', 'search' => 'Alfa']))
+    $this->getJson($url.'?'.http_build_query(['tag_ids' => [$first->id, $second->id], 'assignment' => 'mine', 'status' => 'open', 'search' => 'Alfa', 'window_24h' => 'active']))
         ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $f['thread']->id);
     $this->getJson($url.'?'.http_build_query(['tag_ids' => [$foreign->id]]))->assertUnprocessable();
     $agent = User::factory()->create();
     WorkspaceMembership::factory()->create(['workspace_id' => $f['workspace']->id, 'user_id' => $agent->id, 'role' => 'agent', 'can_view_unassigned' => false]);
-    $this->actingAs($agent)->getJson($url.'?'.http_build_query(['tag_ids' => [$first->id, $second->id]]))->assertOk()->assertJsonCount(0, 'data');
+    $this->actingAs($agent)->getJson($url.'?'.http_build_query(['tag_ids' => [$first->id, $second->id], 'window_24h' => 'active']))->assertOk()->assertJsonCount(0, 'data');
 });
 
 test('an empty workspace lists no provider chats in either mode', function (bool $realtime) {
@@ -1081,4 +1082,46 @@ test('phone takeover interrupts active AI and resume preserves other contacts pa
         ->and($f['thread']->fresh()->last_assigned_to_user_id)->toBe($f['user']->id)
         ->and($a['execution']->fresh()->status)->toBe('interrupted');
     expect(DB::table('automation_pauses')->where('contact_id', $other['thread']->contact_id)->whereNull('released_at')->count())->toBe(1);
+});
+
+test('24h window uses inbound time at the exact boundary and filters counts', function () {
+    $this->travelTo(now()->utc()->startOfSecond());
+    $f = runtimeChat();
+    $foreign = runtimeChat();
+    $foreign['thread']->update(['last_inbound_at' => now()]);
+    Http::fake();
+    $url = route('workspaces.conversations.index', $f['workspace']);
+    $this->actingAs($f['user']);
+    foreach ([23 => 'active', 24 => 'inactive', 25 => 'inactive', 0 => 'inactive'] as $hours => $expected) {
+        $f['thread']->update([
+            'last_inbound_at' => $hours ? now()->subHours($hours) : null,
+            'last_message_at' => now(),
+            'last_message_direction' => 'outbound',
+        ]);
+        foreach (['all', 'active', 'inactive'] as $window) {
+            $count = $window === 'all' || $window === $expected ? 1 : 0;
+            $this->getJson($url.'?window_24h='.$window)->assertOk()
+                ->assertJsonCount($count, 'data')
+                ->assertJsonPath('counts.all', $count)
+                ->assertJsonPath('counts.mine', $count);
+        }
+    }
+    $this->getJson($url.'?window_24h=invalid')->assertUnprocessable();
+    $this->getJson($url.'?window_24h[]=active')->assertUnprocessable();
+    Http::assertNothingSent();
+});
+
+test('24h window renews only on inbound messages and is serialized in realtime', function () {
+    $f = runtimeChat();
+    $f['thread']->update(['last_inbound_at' => now()->subHours(25)]);
+    $projection = app(ChatProjection::class);
+    $message = ['chatid' => $f['thread']->external_chat_id, 'messageTimestamp' => now()->timestamp * 1000, 'id' => 'window-out', 'fromMe' => true];
+    $projection->sync($f['connection'], [], $message);
+    $url = route('workspaces.conversations.index', $f['workspace']).'?window_24h=active';
+    $this->actingAs($f['user'])->getJson($url)->assertOk()->assertJsonCount(0, 'data');
+    $projection->sync($f['connection'], [], array_replace($message, ['id' => 'window-in', 'fromMe' => false]));
+    $this->getJson($url)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('counts.all', 1);
+    app(ChatPublisher::class)->thread($f['thread']->id);
+    Event::assertDispatched(ChatUpdate::class, fn ($event) => $event->broadcastWith()['type'] === 'conversation.changed'
+        && ! empty($event->broadcastWith()['data']['last_inbound_at']));
 });

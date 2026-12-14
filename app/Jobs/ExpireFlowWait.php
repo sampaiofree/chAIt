@@ -6,6 +6,7 @@ use App\Models\Contact;
 use App\Models\FlowExecution;
 use App\Models\FlowMessageBatch;
 use App\Services\Flows\FlowMessageGrouping;
+use App\Services\Flows\FlowRuntime;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -40,6 +41,11 @@ class ExpireFlowWait implements ShouldQueue
             }
             $wait = DB::table('flow_waits')->where('id', $this->waitId)->lockForUpdate()->first();
             if (! $wait || $wait->status !== 'waiting' || now()->lt($wait->expires_at)) {
+                return null;
+            }
+            if (! app(FlowRuntime::class)->canSend($execution)) {
+                app(FlowRuntime::class)->finish($execution, 'interrupted', 'Automação pausada.');
+
                 return null;
             }
             $grouping = app(FlowMessageGrouping::class);

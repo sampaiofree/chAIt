@@ -14,6 +14,7 @@ class ExternalWebhook extends Model
     protected function casts(): array
     {
         return [
+            'allow_during_human_service' => 'boolean',
             'mappings' => 'array', 'tag_rules' => 'array', 'payload_fields' => 'array',
             'sample_payload' => 'encrypted', 'sample_received_at' => 'datetime', 'capture_until' => 'datetime',
         ];

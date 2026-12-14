@@ -427,3 +427,37 @@ test('agents cannot see or access Webhooks', async ({ page }) => {
     const response = await page.goto('/workspaces/1/webhooks');
     expect(response?.status()).toBe(403);
 });
+
+test('human service switch defaults off and persists independently for each webhook', async ({
+    page,
+}) => {
+    await login(page);
+    await create(page, 'Prioridade durante atendimento');
+    const firstUrl = page.url();
+    const permission = page.getByRole('switch', {
+        name: 'Executar durante atendimento humano',
+    });
+    await expect(permission).not.toBeChecked();
+    await permission.check();
+    await page
+        .getByRole('button', { name: 'Salvar alterações', exact: true })
+        .click();
+    await expect(page.getByRole('status').first()).toHaveText(
+        'Configuração salva.',
+    );
+    await page.reload();
+    await expect(permission).toBeChecked();
+    await create(page, 'Webhook sem exceção');
+    await expect(permission).not.toBeChecked();
+    await page.goto(firstUrl);
+    await expect(permission).toBeChecked();
+    await permission.uncheck();
+    await page
+        .getByRole('button', { name: 'Salvar alterações', exact: true })
+        .click();
+    await expect(page.getByRole('status').first()).toHaveText(
+        'Configuração salva.',
+    );
+    await page.reload();
+    await expect(permission).not.toBeChecked();
+});
