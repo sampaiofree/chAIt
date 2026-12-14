@@ -199,7 +199,7 @@ return [
 
     'defaults' => ['lead-exports' => [
         'connection' => 'redis', 'queue' => ['lead-exports'], 'balance' => false,
-        'maxProcesses' => 1, 'minProcesses' => 1, 'maxTime' => 3600, 'maxJobs' => 100,
+        'processes' => 1, 'maxProcesses' => 1, 'minProcesses' => 1, 'maxTime' => 3600, 'maxJobs' => 100,
         'memory' => 128, 'tries' => 1, 'timeout' => 200, 'nice' => 10,
     ], 'chat-maintenance' => [
         'connection' => 'redis', 'queue' => ['history', 'connection-checks'], 'balance' => false,
