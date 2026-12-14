@@ -3,6 +3,24 @@ import type { ContactFields } from '@/lib/contactTemplate';
 import type { ContentButtonCatalog } from '@/lib/flowContentButton';
 import type { FlowMenuData } from '@/lib/flowMenu';
 
+// Password inputs stay in memory until acknowledged, never in tab recovery storage.
+export function withoutHttpHeaderValues<T>(value: T): T {
+    return JSON.parse(
+        JSON.stringify(value, (key, item) => {
+            if (key === 'headers' && Array.isArray(item)) {
+                return item.map((header) => {
+                    const result = { ...header };
+                    delete result.value;
+
+                    return result;
+                });
+            }
+
+            return item;
+        }),
+    );
+}
+
 export type FlowGraph = {
     schema_version: 2;
     nodes: {
@@ -501,8 +519,8 @@ export function useFlowAssistant(options: {
                     backupKey,
                     JSON.stringify({
                         expected: revisions(),
-                        snapshot: options.snapshot(),
-                        baseline,
+                        snapshot: withoutHttpHeaderValues(options.snapshot()),
+                        baseline: withoutHttpHeaderValues(baseline),
                     }),
                 );
             } catch {
@@ -578,8 +596,9 @@ export function useFlowAssistant(options: {
                 error.value = '';
                 invalidSignature = null;
                 options.onSaved(snapshot, incoming);
+                acknowledged = JSON.stringify(snapshot);
 
-                if (JSON.stringify(options.snapshot()) === signature) {
+                if (JSON.stringify(options.snapshot()) === acknowledged) {
                     // Keep the current form and its defaults; only the shared revision changed.
                     clearBackup();
                 } else {

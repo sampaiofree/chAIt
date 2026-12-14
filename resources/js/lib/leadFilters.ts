@@ -10,6 +10,7 @@ export type LeadFilters = {
     tag_ids?: number[];
     tag_mode?: string;
     untagged?: boolean;
+    attendance?: 'all' | 'open' | 'not_open';
     window_24h?: 'all' | 'active' | 'inactive';
     from?: string;
     to?: string;
@@ -28,6 +29,7 @@ export function emptyLeadFilters(): LeadFilters {
         tag_ids: [],
         tag_mode: 'or',
         untagged: false,
+        attendance: 'all',
         window_24h: 'all',
         from: '',
         to: '',

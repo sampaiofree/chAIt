@@ -61,6 +61,7 @@ const all = computed(
         !form.filters.search &&
         !form.filters.tag_ids?.length &&
         !form.filters.untagged &&
+        (!form.filters.attendance || form.filters.attendance === 'all') &&
         (!form.filters.window_24h || form.filters.window_24h === 'all') &&
         !form.filters.from &&
         !form.filters.to &&

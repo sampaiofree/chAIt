@@ -334,6 +334,18 @@ const filterOpen = ref(false);
 const draftAssignment = ref('all');
 const draftOpenOnly = ref(false);
 const draftTagIds = ref<number[]>([]);
+const tagSearch = ref('');
+const filteredTags = computed(() =>
+    workspaceTags.value.filter((tag) =>
+        tag.name
+            .toLocaleLowerCase()
+            .includes(tagSearch.value.trim().toLocaleLowerCase()),
+    ),
+);
+const selectedFilterTags = computed(() =>
+    workspaceTags.value.filter((tag) => draftTagIds.value.includes(tag.id)),
+);
+watch(filterOpen, () => (tagSearch.value = ''));
 const activeFilterCount = computed(
     () =>
         Number(assignment.value !== 'all') +
@@ -3693,25 +3705,72 @@ onUnmounted(() => {
                     <p v-if="!workspaceTags.length" class="filter-empty">
                         Nenhuma etiqueta cadastrada.
                     </p>
-                    <div v-else class="filter-tag-list">
-                        <label
-                            v-for="tag in workspaceTags"
-                            :key="tag.id"
-                            class="filter-checkbox"
+                    <template v-else>
+                        <div
+                            v-if="selectedFilterTags.length"
+                            class="filter-tag-chips"
+                            aria-label="Etiquetas selecionadas"
                         >
-                            <input
-                                v-model="draftTagIds"
-                                type="checkbox"
-                                :value="tag.id"
-                            />
                             <span
-                                class="filter-tag-dot"
-                                :style="{ backgroundColor: tag.color }"
-                                aria-hidden="true"
-                            ></span>
-                            <span>{{ tag.name }}</span>
-                        </label>
-                    </div>
+                                v-for="tag in selectedFilterTags"
+                                :key="tag.id"
+                                class="filter-tag-chip"
+                            >
+                                <span
+                                    class="filter-tag-dot"
+                                    :style="{ backgroundColor: tag.color }"
+                                    aria-hidden="true"
+                                />
+                                <span>{{ tag.name }}</span>
+                                <button
+                                    type="button"
+                                    :aria-label="`Remover etiqueta ${tag.name}`"
+                                    @click="
+                                        draftTagIds = draftTagIds.filter(
+                                            (id) => id !== tag.id,
+                                        )
+                                    "
+                                >
+                                    <X :size="14" aria-hidden="true" />
+                                </button>
+                            </span>
+                        </div>
+                        <div class="filter-tag-search">
+                            <Search :size="16" aria-hidden="true" />
+                            <Input
+                                v-model="tagSearch"
+                                type="search"
+                                placeholder="Buscar etiquetas"
+                                aria-label="Buscar etiquetas"
+                            />
+                        </div>
+                        <div class="filter-tag-list">
+                            <label
+                                v-for="tag in filteredTags"
+                                :key="tag.id"
+                                class="filter-checkbox"
+                            >
+                                <input
+                                    v-model="draftTagIds"
+                                    type="checkbox"
+                                    :value="tag.id"
+                                />
+                                <span
+                                    class="filter-tag-dot"
+                                    :style="{ backgroundColor: tag.color }"
+                                    aria-hidden="true"
+                                ></span>
+                                <span>{{ tag.name }}</span>
+                            </label>
+                            <p
+                                v-if="!filteredTags.length"
+                                class="filter-empty"
+                                role="status"
+                            >
+                                Nenhuma etiqueta encontrada.
+                            </p>
+                        </div>
+                    </template>
                 </fieldset>
             </div>
             <DialogFooter>
@@ -4001,6 +4060,59 @@ onUnmounted(() => {
 .filter-tag-list {
     max-height: min(34vh, 220px);
     overflow-y: auto;
+}
+.filter-tag-search {
+    position: relative;
+    margin-bottom: 8px;
+}
+.filter-tag-search > svg {
+    position: absolute;
+    left: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--muted-foreground);
+    pointer-events: none;
+}
+.filter-tag-search > input {
+    padding-left: 36px;
+}
+.filter-tag-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 10px;
+}
+.filter-tag-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    padding: 3px 3px 3px 10px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--secondary);
+    color: var(--secondary-foreground);
+    font-size: 13px;
+}
+.filter-tag-chip > span:nth-child(2) {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.filter-tag-chip button {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    cursor: pointer;
+}
+.filter-tag-chip button:hover {
+    background: var(--accent);
+}
+.filter-tag-chip button:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
 }
 .filter-tag-dot {
     flex: none;

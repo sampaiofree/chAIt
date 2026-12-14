@@ -283,6 +283,7 @@ class AssistantTools
     private function data(Flow $flow, string $type, mixed $data): array
     {
         abort_unless(is_array($data), 422, 'Configuração inválida.');
+        abort_if(array_key_exists('ai_tools', $data), 422, 'Configure ferramentas HTTP manualmente no editor.');
         $data = array_filter($data, fn ($value) => $value !== null);
         abort_if(array_diff(array_keys($data), FlowCapabilities::FIELDS[$type]), 422, 'Configuração não suportada para este bloco.');
         $rules = app(FlowCapabilities::class)->rules();
@@ -331,7 +332,7 @@ class AssistantTools
         if (is_array($value)) {
             $out = [];
             foreach ($value as $key => $item) {
-                if (in_array($key, ['api_key', 'token', 'password', 'secret', 'authorization', 'phone', 'email', 'cpf'], true)) {
+                if (in_array($key, ['ai_tools', 'secret_ref', 'api_key', 'token', 'password', 'secret', 'authorization', 'phone', 'email', 'cpf'], true)) {
                     continue;
                 }
                 if (is_array($item) && in_array($key, ['ai_media', 'ai_tags', 'ai_fields'], true)) {

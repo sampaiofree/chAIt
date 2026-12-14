@@ -9,7 +9,7 @@ class FlowCapabilities
 {
     public static function aiDefaults(): array
     {
-        return ['ai_outputs' => self::aiOutputDefaults(), 'ai_grouping_seconds' => FlowMessageGrouping::DEFAULT_SECONDS, 'ai_initial_context' => '', 'ai_load_history' => false, 'ai_prompt' => '', 'ai_model' => 'gpt-6.2-sol', 'ai_inactivity_seconds' => 3600, 'ai_expiry_action' => 'end', 'ai_max_messages' => null, 'ai_limit_action' => 'human', 'ai_media' => [], 'ai_tags' => [], 'ai_fields' => []];
+        return ['ai_outputs' => self::aiOutputDefaults(), 'ai_grouping_seconds' => FlowMessageGrouping::DEFAULT_SECONDS, 'ai_initial_context' => '', 'ai_load_history' => false, 'ai_prompt' => '', 'ai_model' => 'gpt-6.2-sol', 'ai_inactivity_seconds' => 3600, 'ai_expiry_action' => 'end', 'ai_max_messages' => null, 'ai_limit_action' => 'human', 'ai_media' => [], 'ai_tags' => [], 'ai_fields' => [], 'ai_tools' => []];
     }
 
     public static function aiOutputDefaults(): array
@@ -28,7 +28,7 @@ class FlowCapabilities
         'condition' => ['label', 'description', 'checks', 'condition_operator'],
         'operations' => ['label', 'description', 'actions'],
         'jump_flow' => ['label', 'description', 'target_flow_id'],
-        'ai' => ['ai_outputs', 'label', 'description', 'ai_grouping_seconds', 'ai_initial_context', 'ai_load_history', 'ai_prompt', 'ai_model', 'ai_inactivity_seconds', 'ai_expiry_action', 'ai_max_messages', 'ai_limit_action', 'ai_media', 'ai_tags', 'ai_fields'],
+        'ai' => ['ai_outputs', 'label', 'description', 'ai_grouping_seconds', 'ai_initial_context', 'ai_load_history', 'ai_prompt', 'ai_model', 'ai_inactivity_seconds', 'ai_expiry_action', 'ai_max_messages', 'ai_limit_action', 'ai_media', 'ai_tags', 'ai_fields', 'ai_tools'],
     ];
 
     public const OUTPUTS = [
@@ -133,6 +133,10 @@ class FlowCapabilities
         ];
         foreach (ContactTemplate::PATHS as $path => [$limit, $context]) {
             $rules[$path] = ['nullable', new ContactTemplateRule($limit, $context)];
+        }
+
+        foreach (AiHttpToolConfiguration::rules() as $path => $constraints) {
+            $rules['nodes.*.data.'.$path] = $constraints;
         }
 
         return $rules;

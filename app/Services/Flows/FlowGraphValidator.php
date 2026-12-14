@@ -50,6 +50,15 @@ class FlowGraphValidator
         Validator::make($graph, app(FlowCapabilities::class)->rules())->validate();
 
         foreach ($graph['nodes'] as $node) {
+            if ($node['type'] === 'ai') {
+                try {
+                    app(AiHttpToolConfiguration::class)->validate($node['data']);
+                } catch (ValidationException $exception) {
+                    $this->invalid('graph.nodes.'.$node['id'].'.ai_tools', collect($exception->errors())->flatten()->first());
+                }
+            } elseif (! empty($node['data']['ai_tools'])) {
+                $this->invalid('graph.nodes.'.$node['id'].'.ai_tools', 'Ferramentas HTTP disponíveis somente no bloco IA.');
+            }
             if ($node['type'] !== 'ai' && is_array($node['data']['ai_prompt'] ?? null)) {
                 $this->invalid('graph.nodes.'.$node['id'].'.ai_prompt', 'Somente o prompt do bloco IA aceita estes chips.');
             }
@@ -191,6 +200,15 @@ class FlowGraphValidator
         $textFields = $workspace->contactCustomFields()->where('type', 'text')->pluck('id')->all();
         $reachable = $this->reachableIds($graph);
         foreach ($graph['nodes'] as $node) {
+            if ($node['type'] === 'ai') {
+                try {
+                    app(AiHttpToolConfiguration::class)->validate($node['data']);
+                } catch (ValidationException $exception) {
+                    $this->invalid('graph.nodes.'.$node['id'].'.ai_tools', collect($exception->errors())->flatten()->first());
+                }
+            } elseif (! empty($node['data']['ai_tools'])) {
+                $this->invalid('graph.nodes.'.$node['id'].'.ai_tools', 'Ferramentas HTTP disponíveis somente no bloco IA.');
+            }
             if (! isset($reachable[$node['id']])) {
                 continue;
             }
@@ -209,6 +227,13 @@ class FlowGraphValidator
                 $references = $data['actions'] ?? [];
             }
             if ($node['type'] === 'ai') {
+                foreach ($data['ai_tools'] ?? [] as $tool) {
+                    foreach ($tool['parameters'] as $parameter) {
+                        if ($parameter['source'] === 'field' && ! in_array($parameter['field_id'] ?? null, $fields, true)) {
+                            $this->invalid($path.'.ai_tools', 'Selecione um campo deste workspace.');
+                        }
+                    }
+                }
                 $references = array_merge($data['ai_tags'] ?? [], $data['ai_fields'] ?? []);
             }
             foreach ($references as $reference) {
@@ -300,6 +325,11 @@ class FlowGraphValidator
                 $this->invalid("graph.nodes.{$id}", 'Selecione um campo personalizado e um prazo para aguardar resposta.');
             }
             if ($node['type'] === 'ai') {
+                try {
+                    app(AiHttpToolConfiguration::class)->validate($data, true, $flow);
+                } catch (ValidationException $exception) {
+                    $this->invalid("graph.nodes.{$id}.ai_tools", collect($exception->errors())->flatten()->first());
+                }
                 foreach (['ai_media' => 'asset_id', 'ai_tags' => 'tag_id', 'ai_fields' => 'field_id'] as $list => $resourceKey) {
                     foreach ($data[$list] ?? [] as $index => $permission) {
                         $resource = $permission[$resourceKey] ?? null;
