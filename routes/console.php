@@ -11,6 +11,7 @@ use App\Services\AgencyRegistrations\AccessEmailDelivery;
 use App\Services\Campaigns\CampaignScheduler;
 use App\Services\Chat\ChatConnectionAccess;
 use App\Services\Chat\ChatMaintenance;
+use App\Services\Contacts\LeadConversationExport;
 use App\Services\Flows\FlowAssetCleanup;
 use App\Services\Flows\FlowMenuRuntime;
 use App\Services\Flows\FlowMessageGrouping;
@@ -169,3 +170,5 @@ Artisan::command('campaigns:tick', function () {
     $this->info("Workspaces encaminhados: {$count}");
 })->purpose('Processa campanhas elegíveis e recupera notificações de início');
 Schedule::command('campaigns:tick')->everySecond()->withoutOverlapping();
+
+Schedule::call(fn () => LeadConversationExport::prune())->hourly()->name('lead-conversation-exports-prune')->withoutOverlapping();
