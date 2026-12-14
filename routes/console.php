@@ -11,6 +11,7 @@ use App\Services\AgencyRegistrations\AccessEmailDelivery;
 use App\Services\Campaigns\CampaignScheduler;
 use App\Services\Chat\ChatConnectionAccess;
 use App\Services\Chat\ChatMaintenance;
+use App\Services\Contacts\LeadConversationExport;
 use App\Services\Flows\FlowAssetCleanup;
 use App\Services\Flows\FlowMenuRuntime;
 use App\Services\Flows\FlowMessageGrouping;
@@ -171,3 +172,5 @@ Artisan::command('campaigns:tick', function () {
 Schedule::command('campaigns:tick')->everySecond()->withoutOverlapping();
 
 Schedule::call(fn () => DB::table('ai_session_actions')->whereNotNull('http_output')->where('http_output_expires_at', '<=', now())->update(['http_output' => null, 'http_output_expires_at' => null]))->everyMinute()->name('prune-ai-http-results')->withoutOverlapping();
+
+Schedule::call(fn () => LeadConversationExport::prune())->hourly()->name('lead-conversation-exports-prune')->withoutOverlapping();

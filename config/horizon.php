@@ -197,7 +197,11 @@ return [
     |
     */
 
-    'defaults' => ['chat-maintenance' => [
+    'defaults' => ['lead-exports' => [
+        'connection' => 'redis', 'queue' => ['lead-exports'], 'balance' => false,
+        'processes' => 1, 'maxProcesses' => 1, 'minProcesses' => 1, 'maxTime' => 3600, 'maxJobs' => 100,
+        'memory' => 128, 'tries' => 1, 'timeout' => 200, 'nice' => 10,
+    ], 'chat-maintenance' => [
         'connection' => 'redis', 'queue' => ['history', 'connection-checks'], 'balance' => false,
         'processes' => (int) env('CHAT_LOW_PRIORITY_CONCURRENCY', 2),
         'maxProcesses' => (int) env('CHAT_LOW_PRIORITY_CONCURRENCY', 2),
@@ -211,9 +215,9 @@ return [
     ]])->all() : [
         'supervisor-1' => ['connection' => 'redis', 'queue' => ['inbound', 'outbound', 'automations', 'ai', 'media', 'default'], 'balance' => 'auto', 'autoScalingStrategy' => 'time', 'maxProcesses' => 1, 'maxTime' => 0, 'maxJobs' => 0, 'memory' => 128, 'tries' => 1, 'timeout' => 210, 'nice' => 0],
     ]),
-    'environments' => env('CHAIT_REALTIME_ENABLED', false) ? ['production' => [], 'local' => [], 'testing' => []] : [
-        'production' => ['supervisor-1' => ['maxProcesses' => 10, 'balanceMaxShift' => 1, 'balanceCooldown' => 3]],
-        'local' => ['supervisor-1' => ['maxProcesses' => 3]],
+    'environments' => env('CHAIT_REALTIME_ENABLED', false) ? ['production' => ['lead-exports' => []], 'local' => ['lead-exports' => []], 'testing' => ['lead-exports' => []]] : [
+        'production' => ['lead-exports' => [], 'supervisor-1' => ['maxProcesses' => 10, 'balanceMaxShift' => 1, 'balanceCooldown' => 3]],
+        'local' => ['lead-exports' => [], 'supervisor-1' => ['maxProcesses' => 3]],
     ],
 
     /*
