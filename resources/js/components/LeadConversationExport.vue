@@ -28,6 +28,7 @@ const pending = computed(() =>
 );
 let timer: ReturnType<typeof setTimeout> | undefined;
 let mounted = true;
+let revision = 0;
 
 function schedule() {
     clearTimeout(timer);
@@ -35,15 +36,24 @@ function schedule() {
 }
 
 async function refresh() {
+    const currentRevision = revision;
     try {
         const response = await fetch(root, {
             headers: { Accept: 'application/json' },
             credentials: 'same-origin',
             cache: 'no-store',
         });
+        if (response.status === 403 || response.status === 401) {
+            if (mounted && currentRevision === revision) {
+                state.value = { status: 'failed' };
+            }
+            return;
+        }
         if (!response.ok) throw new Error();
         const data: ExportState = await response.json();
-        if (mounted && !starting.value) state.value = data;
+        if (mounted && !starting.value && currentRevision === revision) {
+            state.value = data;
+        }
     } catch {
         // A transient polling error must not discard the running export.
     } finally {
@@ -61,6 +71,7 @@ function showDialog() {
 async function start() {
     if (starting.value || pending.value) return;
     starting.value = true;
+    revision++;
     error.value = '';
     clearTimeout(timer);
     try {
@@ -106,6 +117,7 @@ async function start() {
 onMounted(refresh);
 onBeforeUnmount(() => {
     mounted = false;
+    revision++;
     clearTimeout(timer);
 });
 </script>
