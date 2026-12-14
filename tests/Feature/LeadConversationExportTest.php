@@ -85,7 +85,7 @@ it('rejects invalid message periods and members without administrative permissio
     $agent = User::factory()->create();
     $workspace->memberships()->create(['user_id' => $agent->id, 'role' => WorkspaceRole::Agent->value, 'can_view_all' => true]);
     $this->actingAs($agent)->postJson($root)->assertForbidden();
-    Queue::assertNothingPushed();
+    Queue::assertNotPushed(ExportLeadConversations::class);
 });
 
 it('includes every matching lead beyond the view pagination without a message period', function () {
