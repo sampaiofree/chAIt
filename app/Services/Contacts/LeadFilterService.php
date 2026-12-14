@@ -19,6 +19,7 @@ class LeadFilterService
             'tag_ids' => 'sometimes|array|max:50', 'tag_ids.*' => ['integer', Rule::exists('tags', 'id')->where('workspace_id', $workspace->id)],
             'tag_mode' => 'nullable|in:and,or', 'untagged' => 'nullable|boolean',
             'window_24h' => 'sometimes|in:all,active,inactive',
+            'attendance' => 'sometimes|in:all,open,not_open',
             'from' => 'nullable|date_format:Y-m-d', 'to' => 'nullable|date_format:Y-m-d|after_or_equal:from', 'order' => 'nullable|in:asc,desc',
             'combine' => 'sometimes|in:and,or', 'criteria' => 'sometimes|array|max:50',
             'criteria.*' => 'array:field,operator,value,field_id',
@@ -60,6 +61,11 @@ class LeadFilterService
     public function query(Workspace $workspace, array $data): Builder
     {
         $q = Contact::where('workspace_id', $workspace->id);
+        if (in_array($data['attendance'] ?? 'all', ['open', 'not_open'], true)) {
+            $method = $data['attendance'] === 'open' ? 'whereHas' : 'whereDoesntHave';
+            $q->$method('threads', fn ($q) => $q->where('workspace_id', $workspace->id)
+                ->whereIn('status', ['open', 'in_progress'])->whereNotNull('human_opened_at'));
+        }
         if (in_array($data['window_24h'] ?? 'all', ['active', 'inactive'], true)) {
             $method = $data['window_24h'] === 'active' ? 'whereHas' : 'whereDoesntHave';
             $q->$method('threads', fn ($q) => $q->where('workspace_id', $workspace->id)

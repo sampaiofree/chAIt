@@ -9,6 +9,10 @@ import type {
     LeadCriterion,
 } from '@/lib/leadFilters';
 const model = defineModel<LeadFilters>({ required: true });
+const attendance = computed({
+    get: () => model.value.attendance ?? 'all',
+    set: (value) => (model.value.attendance = value),
+});
 const window24h = computed({
     get: () => model.value.window_24h ?? 'all',
     set: (value) => (model.value.window_24h = value),
@@ -52,6 +56,17 @@ function add() {
         <label v-if="showSearch"
             >Buscar nome ou telefone<Input v-model="model.search" type="search"
         /></label>
+        <label
+            >Atendimento humano<select v-model="attendance">
+                <option value="all">Todos os leads</option>
+                <option value="open">Com atendimento aberto</option>
+                <option value="not_open">Sem atendimento aberto</option>
+            </select>
+            <small
+                >Considera atendimentos abertos ou em andamento. Sem atendimento
+                aberto inclui leads que nunca tiveram atendimento.</small
+            >
+        </label>
         <label
             >Janela de 24 horas<select v-model="window24h">
                 <option value="all">Todos os leads</option>

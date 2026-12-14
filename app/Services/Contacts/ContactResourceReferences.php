@@ -3,6 +3,7 @@
 namespace App\Services\Contacts;
 
 use App\Models\ExternalWebhook;
+use App\Models\FlowDraftSession;
 use App\Models\FlowExecution;
 use App\Models\FlowVersion;
 use App\Models\SequenceEnrollment;
@@ -33,6 +34,13 @@ class ContactResourceReferences
             foreach ($workspace->flows()->get(['id', 'name', 'graph']) as $flow) {
                 if ($this->graphUses($flow->graph, $kind, $id)) {
                     $references[] = 'Fluxo “'.$flow->name.'”';
+                }
+            }
+        }
+        if ($kind === 'field') {
+            foreach (FlowDraftSession::where('workspace_id', $workspace->id)->with('flow')->get() as $draft) {
+                if ($this->graphUses($draft->graph, $kind, $id)) {
+                    $references[] = 'Rascunho do fluxo “'.($draft->flow?->name ?? $draft->flow_id).'”';
                 }
             }
         }
@@ -84,6 +92,15 @@ class ContactResourceReferences
                 }
             }
             if (($node['type'] ?? '') === 'ai') {
+                if ($kind === 'field') {
+                    foreach ($data['ai_tools'] ?? [] as $tool) {
+                        foreach ($tool['parameters'] as $parameter) {
+                            if (($parameter['source'] ?? '') === 'field' && (int) ($parameter['field_id'] ?? 0) === $id) {
+                                return true;
+                            }
+                        }
+                    }
+                }
                 foreach ($data[$kind === 'tag' ? 'ai_tags' : 'ai_fields'] ?? [] as $permission) {
                     if ((int) ($permission[$key] ?? 0) === $id) {
                         return true;

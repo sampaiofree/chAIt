@@ -5,6 +5,8 @@ import AppFieldHelp from '@/components/AppFieldHelp.vue';
 import { useMediaQuery } from '@vueuse/core';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import FlowExecutionEvents from '@/components/FlowExecutionEvents.vue';
+import AiHttpTools from '@/components/AiHttpTools.vue';
+import { acknowledgeHttpHeaders, type AiHttpTool } from '@/lib/aiHttpTools';
 import AiInactivityInput from '@/components/AiInactivityInput.vue';
 import WaitReplyTimeoutInput from '@/components/WaitReplyTimeoutInput.vue';
 import FlowFieldHelp from '@/components/FlowFieldHelp.vue';
@@ -166,6 +168,7 @@ type FlowData = FlowMenuData & {
     ai_media?: AiMedia[];
     ai_tags?: AiTag[];
     ai_fields?: AiField[];
+    ai_tools?: AiHttpTool[];
 };
 type FlowNodeRecord = {
     id: string;
@@ -469,7 +472,7 @@ function aiTabForField(field: string): AiTab {
     if (key === 'ai_prompt') return 'conversation';
     if (key === 'ai_initial_context' || key === 'ai_load_history') return 'conversation';
     if (key === 'ai_outputs') return 'outputs';
-    if (key === 'ai_media' || key === 'ai_tags' || key === 'ai_fields')
+    if (key === 'ai_media' || key === 'ai_tags' || key === 'ai_fields' || key === 'ai_tools')
         return 'outputs';
     return 'settings';
 }
@@ -882,6 +885,11 @@ const assistant = useFlowAssistant({
         status.value = 'error';
     },
     onSaved: (_snapshot, incoming) => {
+        for (const node of nodes.value) {
+            const sent = _snapshot.graph.nodes.find((item) => item.id === node.id);
+            const remote = (incoming.session?.graph ?? incoming.flow.graph).nodes.find((item) => item.id === node.id);
+            acknowledgeHttpHeaders(node.data.ai_tools || [], (sent?.data.ai_tools || []) as AiHttpTool[], (remote?.data.ai_tools || []) as AiHttpTool[]);
+        }
         draftErrors.value = {};
         revision.value = incoming.flow.revision;
         status.value =
@@ -1242,6 +1250,7 @@ function addNode(type: FlowKind) {
                   ai_media: [],
                   ai_tags: [],
                   ai_fields: [],
+                  ai_tools: [],
               }
             : {}),
     };
@@ -2728,6 +2737,7 @@ onBeforeUnmount(() =>
                                             >
                                         </div>
                                     </div>
+                                    <AiHttpTools :items="selected.data.ai_tools || []" :fields="reference.fields" @change="selected.data.ai_tools = $event; markDirty()" />
                                 </template>
                                 <template v-else>
                                     <label class="field-label" data-ai-field="ai_model"

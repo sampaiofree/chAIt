@@ -17,7 +17,9 @@ export function flowPendingIssues(
 ) {
     const reasons = new Map<string, string>();
     function add(message: string, field: string) {
-        if (!reasons.has(message)) reasons.set(message, field);
+        if (!reasons.has(message)) {
+            reasons.set(message, field);
+        }
     }
     const rows = (key: string) =>
         (data[key] || []) as Record<string, unknown>[];
@@ -144,6 +146,48 @@ export function flowPendingIssues(
         }
 
         if (
+            rows('ai_tools').some((tool) => {
+                const headers = (tool.headers || []) as {
+                    key: string;
+                    secret_ref?: string;
+                    value?: string;
+                }[];
+                const parameters = (tool.parameters || []) as {
+                    key: string;
+                    source: string;
+                    instruction?: string;
+                    field_id?: number;
+                    value?: string;
+                }[];
+
+                return (
+                    !tool.name ||
+                    !tool.instruction ||
+                    !tool.url ||
+                    headers.some(
+                        (header) =>
+                            !header.key ||
+                            (!header.secret_ref && !header.value),
+                    ) ||
+                    parameters.some(
+                        (parameter) =>
+                            !parameter.key ||
+                            (parameter.source === 'ai' &&
+                                !parameter.instruction) ||
+                            (parameter.source === 'field' &&
+                                !exists('fields', parameter.field_id)) ||
+                            (parameter.source === 'fixed' && !parameter.value),
+                    )
+                );
+            })
+        ) {
+            add(
+                'Complete as ferramentas HTTP e reconfigure os headers protegidos.',
+                'ai_tools',
+            );
+        }
+
+        if (
             rows('ai_media').some((item) => !item.asset_id || !item.instruction)
         ) {
             add(
@@ -183,9 +227,11 @@ export function flowPendingIssues(
                     conditionCheckErrors(check as ConditionCheck, reference),
                 ).length,
         );
+
         if (!['all', 'any'].includes(String(data.condition_operator))) {
             add('Escolha como combinar as verificações.', 'condition-operator');
         }
+
         if (!checks.length) {
             add('Adicione uma verificação à condição.', 'condition-add');
         } else if (invalidCheck >= 0) {

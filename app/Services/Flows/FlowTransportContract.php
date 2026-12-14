@@ -13,7 +13,7 @@ class FlowTransportContract
 
     public const RESOURCE_KEYS = ['tag_id' => 'tag_ref', 'field_id' => 'field_ref'];
 
-    public const PRIVATE_KEYS = ['asset_id', 'user_id', 'sequence_id', 'target_flow_id'];
+    public const PRIVATE_KEYS = ['asset_id', 'user_id', 'sequence_id', 'target_flow_id', 'secret_ref'];
 
     public static function messages(): array
     {
@@ -40,6 +40,9 @@ class FlowTransportContract
             }
             $path = substr($path, strlen($prefix));
             if (! in_array(explode('.', $path)[0], FlowCapabilities::FIELDS[$type], true)) {
+                continue;
+            }
+            if ($path === 'ai_tools.*.headers.*.value') {
                 continue;
             }
             $leaf = last(explode('.', $path));

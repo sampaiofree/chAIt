@@ -172,7 +172,9 @@ test('unassigned chat offers immediate reply while occupied chat requires explic
         'Ao enviar, você assume',
     );
     if (!(await page.locator('.profile-pane').isVisible())) {
-        await page.getByRole('button', { name: 'Abrir perfil do contato' }).click();
+        await page
+            .getByRole('button', { name: 'Abrir perfil do contato' })
+            .click();
     }
     await expect(
         page.getByRole('button', { name: 'Abrir atendimento' }),
@@ -859,7 +861,9 @@ test('contact panel overlays when space is limited and mobile displays one pane 
     await page.setViewportSize({ width: 1024, height: 900 });
     await page.getByRole('button', { name: 'Alternar menu principal' }).click();
     if (!(await page.locator('.profile-pane').isVisible())) {
-        await page.getByRole('button', { name: 'Abrir perfil do contato' }).click();
+        await page
+            .getByRole('button', { name: 'Abrir perfil do contato' })
+            .click();
     }
     await expect(page.locator('.profile-pane')).toBeVisible();
     await expect(page.locator('.chat-heading')).toContainText('Em atendimento');
@@ -990,6 +994,23 @@ test('conversation filters apply together, clear, and discard unapplied edits', 
     await assignmentFilter.selectOption('mine');
     await openFilter.check();
     await tagFilter.check();
+    const tagSearch = filters.getByRole('searchbox', {
+        name: 'Buscar etiquetas',
+    });
+    await tagSearch.fill('nenhuma-etiqueta-corresponde');
+    await expect(
+        filters.getByText('Nenhuma etiqueta encontrada.'),
+    ).toBeVisible();
+    const removeTag = filters.getByRole('button', {
+        name: 'Remover etiqueta Interesse IA',
+    });
+    await expect(removeTag).toBeVisible();
+    await removeTag.click();
+    await expect(removeTag).toHaveCount(0);
+    await tagSearch.fill('INTERESSE');
+    await expect(tagFilter).toBeVisible();
+    await expect(tagFilter).not.toBeChecked();
+    await tagFilter.check();
     await page.keyboard.press('Escape');
     await expect(filters).toBeHidden();
 
@@ -1036,12 +1057,16 @@ test('conversation filters apply together, clear, and discard unapplied edits', 
     expect(clearedUrl.searchParams.get('status')).toBe('all');
     expect(clearedUrl.searchParams.getAll('tag_ids[]')).toHaveLength(0);
     await expect(trigger).toBeVisible();
-    const segments = page.getByRole('group', { name: 'Atribuição das conversas' });
+    const segments = page.getByRole('group', {
+        name: 'Atribuição das conversas',
+    });
     const mine = segments.getByRole('button', { name: 'Meus', exact: true });
     const assignmentRequest = page.waitForRequest((request) => {
         const url = new URL(request.url());
-        return url.pathname.endsWith('/conversations') &&
-            url.searchParams.get('assignment') === 'mine';
+        return (
+            url.pathname.endsWith('/conversations') &&
+            url.searchParams.get('assignment') === 'mine'
+        );
     });
     await mine.click();
     await assignmentRequest;
@@ -1203,7 +1228,9 @@ for (const failure of ['unavailable', 'network', 'checking']) {
         await page.reload();
         await expect(
             failure === 'checking'
-                ? page.getByRole('status').filter({ hasText: 'Carregando conversas…' })
+                ? page
+                      .getByRole('status')
+                      .filter({ hasText: 'Carregando conversas…' })
                 : page.getByRole('heading', {
                       name: 'Estamos verificando sua conexão',
                   }),
@@ -1666,13 +1693,18 @@ async function openPreviewFlow(page: Page) {
         .getAttribute('href');
     expect(flowsUrl).toMatch(/\/workspaces\/\d+\/flows$/);
     const lockUrl = `${flowsUrl}/2/edit-lock`;
-    const acquiring = page.waitForRequest((request) =>
-        request.url().endsWith(lockUrl) && request.method() === 'POST',
+    const acquiring = page.waitForRequest(
+        (request) =>
+            request.url().endsWith(lockUrl) && request.method() === 'POST',
     );
     await page.goto(`${flowsUrl}/2`);
-    await expect(page.getByLabel('Nome do fluxo', { exact: true })).toBeEnabled();
+    await expect(
+        page.getByLabel('Nome do fluxo', { exact: true }),
+    ).toBeEnabled();
     const { token } = (await acquiring).postDataJSON();
-    const csrf = await page.locator('meta[name="csrf-token"]').getAttribute('content');
+    const csrf = await page
+        .locator('meta[name="csrf-token"]')
+        .getAttribute('content');
 
     return async () => {
         const released = await page.request.delete(lockUrl, {
@@ -1702,7 +1734,8 @@ test('canvas distinguishes messages, media and waits, shows the complete sequenc
     await expect(content).not.toContainText('DESCRIÇÃO INTERNA EXISTENTE');
     expect(
         await content
-            .locator('.message-preview .preview-text').first()
+            .locator('.message-preview .preview-text')
+            .first()
             .evaluate((element) => element.scrollHeight > element.clientHeight),
     ).toBe(true);
     await content.click();
@@ -1713,10 +1746,10 @@ test('canvas distinguishes messages, media and waits, shows the complete sequenc
         .getByRole('button', { name: 'Remover item 1', exact: true })
         .click();
     await expect(content.locator('.preview-item')).toHaveCount(3);
-    await expect(content.locator('.media-type')).toHaveText(
-        'Imagem',
+    await expect(content.locator('.media-type')).toHaveText('Imagem');
+    await expect(content.locator('.preview-label').first()).toHaveText(
+        'Espera',
     );
-    await expect(content.locator('.preview-label').first()).toHaveText('Espera');
     await expect(content).toContainText('Aguardar 7 segundos');
     await expect(content).toContainText('Mensagem depois da espera.');
     await expect(page.getByText('Todas as alterações salvas')).toBeVisible();
@@ -1731,7 +1764,12 @@ for (const width of [390, 768, 1024, 1440]) {
         await login(page);
         const release = await openPreviewFlow(page);
         try {
-            await page.getByRole('button', { name: 'Ajustar visualização', exact: true }).click();
+            await page
+                .getByRole('button', {
+                    name: 'Ajustar visualização',
+                    exact: true,
+                })
+                .click();
             const content = page.locator('.flow-node.node-content');
 
             for (const theme of ['light', 'dark'] as const) {
@@ -1751,7 +1789,9 @@ for (const width of [390, 768, 1024, 1440]) {
                     }),
                 ).toBeHidden();
                 await noOverflow(page);
-                const panel = await page.locator('.settings-panel').boundingBox();
+                const panel = await page
+                    .locator('.settings-panel')
+                    .boundingBox();
                 const canvas = await page.locator('.flow-canvas').boundingBox();
                 expect(panel!.width).toBeGreaterThanOrEqual(300);
                 if (width < 768) {
@@ -1761,7 +1801,9 @@ for (const width of [390, 768, 1024, 1440]) {
                 }
                 await page.screenshot({
                     animations: 'disabled',
-                    path: testInfo.outputPath(`block-panel-${theme}-${width}.png`),
+                    path: testInfo.outputPath(
+                        `block-panel-${theme}-${width}.png`,
+                    ),
                 });
                 await page
                     .getByRole('button', { name: 'Fechar painel', exact: true })
@@ -1769,7 +1811,9 @@ for (const width of [390, 768, 1024, 1440]) {
                 await expect(content).toBeVisible();
                 await page.screenshot({
                     animations: 'disabled',
-                    path: testInfo.outputPath(`block-canvas-${theme}-${width}.png`),
+                    path: testInfo.outputPath(
+                        `block-canvas-${theme}-${width}.png`,
+                    ),
                 });
             }
         } finally {
@@ -1817,14 +1861,23 @@ test('empty blocks and configured actions show useful summaries instead of descr
         'Adicione uma verificação.',
     );
     for (const label of ['Sim', 'Não']) {
-        await expect(page.locator('.node-condition').getByRole('button', { name: `Adicionar bloco após ${label}`, exact: true })).toBeVisible();
+        await expect(
+            page
+                .locator('.node-condition')
+                .getByRole('button', {
+                    name: `Adicionar bloco após ${label}`,
+                    exact: true,
+                }),
+        ).toBeVisible();
     }
     await add('Ir para Fluxo');
     await expect(page.locator('.flow-node.node-jump_flow')).toContainText(
         'Escolha o fluxo de destino.',
     );
     await add('Menu');
-    await expect(page.locator('.node-menu')).toContainText('Adicione uma pergunta para o contato');
+    await expect(page.locator('.node-menu')).toContainText(
+        'Adicione uma pergunta para o contato',
+    );
     await add('IA');
     await expect(page.locator('.flow-node.node-ai')).toContainText(
         'Defina as instruções para a conversa com IA.',
@@ -1838,7 +1891,9 @@ test('empty blocks and configured actions show useful summaries instead of descr
     await expect(page.locator('.flow-node.node-ai')).not.toContainText(
         'INSTRUÇÃO INTERNA PARA O MODELO',
     );
-    await expect(page.getByText('Todas as alterações salvas', { exact: true })).toBeVisible();
+    await expect(
+        page.getByText('Todas as alterações salvas', { exact: true }),
+    ).toBeVisible();
     await release();
 });
 
@@ -1855,16 +1910,23 @@ test('assistant permissions persist in the editor with overwrite disabled by def
     await page
         .getByRole('textbox', { name: 'O que a IA deve fazer?' })
         .fill('Identifique o curso de interesse.');
-    const resourcesTab = page.getByRole('tab', { name: 'Saídas e recursos', exact: true });
+    const resourcesTab = page.getByRole('tab', {
+        name: 'Saídas e recursos',
+        exact: true,
+    });
     await resourcesTab.click();
     await page
         .getByRole('button', { name: 'Adicionar mídia', exact: true })
         .click();
-    await page.getByLabel('Arquivo', { exact: true }).setInputFiles('public/brand/symbol.png');
+    await page
+        .getByLabel('Arquivo', { exact: true })
+        .setInputFiles('public/brand/symbol.png');
     await page
         .getByLabel('Quando a IA deve enviar esta mídia?', { exact: true })
         .fill('Quando solicitar o catálogo.');
-    await page.getByRole('button', { name: 'Salvar mídia', exact: true }).click();
+    await page
+        .getByRole('button', { name: 'Salvar mídia', exact: true })
+        .click();
     await page
         .getByRole('button', { name: 'Autorizar tag', exact: true })
         .click();
@@ -1886,9 +1948,15 @@ test('assistant permissions persist in the editor with overwrite disabled by def
     await expect(
         page.getByLabel('Permitir sobrescrever valor existente'),
     ).not.toBeChecked();
-    await expect(page.getByText('Todas as alterações salvas', { exact: true })).toBeVisible();
-    const { data: saved } = await (await page.request.get(`${endpoint}/assistant`)).json();
-    const assistant = saved.flow.graph.nodes.find((node: { type: string }) => node.type === 'ai');
+    await expect(
+        page.getByText('Todas as alterações salvas', { exact: true }),
+    ).toBeVisible();
+    const { data: saved } = await (
+        await page.request.get(`${endpoint}/assistant`)
+    ).json();
+    const assistant = saved.flow.graph.nodes.find(
+        (node: { type: string }) => node.type === 'ai',
+    );
     expect(assistant.data.ai_media).toHaveLength(1);
     expect(assistant.data.ai_tags[0].instruction).toBe(
         'Quando demonstrar interesse.',
@@ -1897,14 +1965,20 @@ test('assistant permissions persist in the editor with overwrite disabled by def
     await page.reload();
     await page.locator('.flow-node.node-ai').click();
     await resourcesTab.click();
-    await page.locator('.ai-resource summary').filter({ hasText: 'Curso IA' }).click();
+    await page
+        .locator('.ai-resource summary')
+        .filter({ hasText: 'Curso IA' })
+        .click();
     await expect(
         page.getByLabel('Quando preencher o campo', { exact: true }),
     ).toHaveValue('Registrar o curso escolhido.');
-    await expect(page.getByRole('button', { name: 'Editar mídia: symbol.png', exact: true })).toBeVisible();
-    await page
-        .getByLabel('Permitir sobrescrever valor existente')
-        .check();
+    await expect(
+        page.getByRole('button', {
+            name: 'Editar mídia: symbol.png',
+            exact: true,
+        }),
+    ).toBeVisible();
+    await page.getByLabel('Permitir sobrescrever valor existente').check();
     await page.setViewportSize({ width: 390, height: 844 });
     await noOverflow(page);
     await page.screenshot({
@@ -2323,24 +2397,36 @@ test('mobile dialogs and deletion action stay within the visible area', async ({
     await footer.getByRole('button', { name: 'Cancelar' }).click();
 });
 
-test('block title can be edited in place and saved automatically', async ({ page }) => {
+test('block title can be edited in place and saved automatically', async ({
+    page,
+}) => {
     await login(page);
-    const flowsUrl = await page.getByRole('link', { name: 'Fluxos', exact: true }).getAttribute('href');
+    const flowsUrl = await page
+        .getByRole('link', { name: 'Fluxos', exact: true })
+        .getAttribute('href');
     await page.goto(`${flowsUrl}/1`);
     const start = page.locator('.flow-node.node-start');
     await start.click();
-    const title = page.getByRole('button', { name: 'Editar nome interno do bloco' });
+    const title = page.getByRole('button', {
+        name: 'Editar nome interno do bloco',
+    });
     await expect(title).toHaveText('Início');
     await title.click();
     const name = page.getByLabel('Nome interno do bloco', { exact: true });
     await name.fill('  Título alterado  ');
     await name.press('Enter');
-    await expect(start.locator('.node-header strong')).toHaveText('Título alterado');
+    await expect(start.locator('.node-header strong')).toHaveText(
+        'Título alterado',
+    );
     await title.click();
     await name.fill('Descartado');
     await name.press('Escape');
     await expect(title).toHaveText('Título alterado');
-    await expect(page.getByText('Todas as alterações salvas', { exact: true })).toBeVisible();
+    await expect(
+        page.getByText('Todas as alterações salvas', { exact: true }),
+    ).toBeVisible();
     await page.reload();
-    await expect(start.locator('.node-header strong')).toHaveText('Título alterado');
+    await expect(start.locator('.node-header strong')).toHaveText(
+        'Título alterado',
+    );
 });

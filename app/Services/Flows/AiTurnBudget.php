@@ -8,6 +8,8 @@ class AiTurnBudget
 
     private int $calls = 0;
 
+    private int $httpCalls = 0;
+
     private float $carriedSeconds = 0;
 
     public function __construct()
@@ -33,6 +35,18 @@ class AiTurnBudget
         }
     }
 
+    public function httpCall(): bool
+    {
+        $this->timeout(10);
+
+        return ++$this->httpCalls <= 5;
+    }
+
+    public function httpCalls(): int
+    {
+        return $this->httpCalls;
+    }
+
     public function toolCalls(): int
     {
         return $this->calls;
@@ -43,9 +57,10 @@ class AiTurnBudget
         return $this->carriedSeconds + (hrtime(true) / 1e9 - $this->started);
     }
 
-    public function restore(int $calls, float $elapsed): void
+    public function restore(int $calls, float $elapsed, int $httpCalls = 0): void
     {
         $this->calls = $calls;
+        $this->httpCalls = $httpCalls;
         $this->carriedSeconds = $elapsed;
     }
 }

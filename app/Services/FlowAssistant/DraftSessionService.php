@@ -9,6 +9,7 @@ use App\Models\FlowAiRun;
 use App\Models\FlowDraftSession;
 use App\Models\Workspace;
 use App\Services\Campaigns\CampaignService;
+use App\Services\Flows\AiHttpToolConfiguration;
 use App\Services\Flows\ContactTemplate;
 use App\Services\Flows\FlowAiOutputs;
 use App\Services\Flows\FlowEditLock;
@@ -71,6 +72,7 @@ class DraftSessionService
 
         return $this->locked($flow, function (Flow $flow) use ($data, $graph) {
             $session = $this->check($flow, $data) ?? $this->ensure($flow);
+            $graph = app(AiHttpToolConfiguration::class)->protect($graph, $flow);
             app(ContactTemplate::class)->references($graph, $flow->workspace, $session->graph);
             $session->update(['name' => $data['name'], 'graph' => $graph, 'base_revision' => $flow->revision, 'revision' => $session->revision + 1]);
 
@@ -89,6 +91,7 @@ class DraftSessionService
                 // these are never another write or a reason to replace the confirmed graph.
                 $graph = app(FlowGraphValidator::class)->normalize($session->graph);
             }
+            $graph = app(AiHttpToolConfiguration::class)->protect($graph, $flow);
             app(ContactTemplate::class)->references($graph, $flow->workspace, $session?->graph ?? $flow->graph);
             $version = $flow->is_active
                 ? app(FlowVersioning::class)->apply($flow, $graph, $data['actor_user_id'] ?? null)

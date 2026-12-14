@@ -171,4 +171,6 @@ Artisan::command('campaigns:tick', function () {
 })->purpose('Processa campanhas elegíveis e recupera notificações de início');
 Schedule::command('campaigns:tick')->everySecond()->withoutOverlapping();
 
+Schedule::call(fn () => DB::table('ai_session_actions')->whereNotNull('http_output')->where('http_output_expires_at', '<=', now())->update(['http_output' => null, 'http_output_expires_at' => null]))->everyMinute()->name('prune-ai-http-results')->withoutOverlapping();
+
 Schedule::call(fn () => LeadConversationExport::prune())->hourly()->name('lead-conversation-exports-prune')->withoutOverlapping();

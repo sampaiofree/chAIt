@@ -43,7 +43,7 @@ class CampaignService
             throw ValidationException::withMessages(['name' => 'Informe o nome da campanha.']);
         }
         $f = $data['filters'];
-        $all = empty($f['search']) && empty($f['tag_ids']) && empty($f['untagged']) && ($f['window_24h'] ?? 'all') === 'all' && empty($f['from']) && empty($f['to']) && empty($f['criteria']);
+        $all = empty($f['search']) && empty($f['tag_ids']) && empty($f['untagged']) && ($f['attendance'] ?? 'all') === 'all' && ($f['window_24h'] ?? 'all') === 'all' && empty($f['from']) && empty($f['to']) && empty($f['criteria']);
         if ($all && empty($data['confirm_all'])) {
             throw ValidationException::withMessages(['confirm_all' => 'Confirme explicitamente a seleção de toda a base.']);
         }

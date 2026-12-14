@@ -104,7 +104,7 @@ class AiSessionService
             }
             if ($pendingTool !== null) {
                 $turnId = $pendingTool['turn_id'];
-                $budget->restore($pendingTool['tool_calls'], $pendingTool['elapsed'] ?? 0);
+                $budget->restore($pendingTool['tool_calls'], $pendingTool['elapsed'] ?? 0, $pendingTool['http_calls'] ?? 0);
             }
             $presenceUntil = now()->addMilliseconds((int) ($budget->timeout(150) * 1000) + 3000);
             $node = collect($session->execution->version->graph['nodes'])->firstWhere('id', $session->node_id);
@@ -295,9 +295,13 @@ class AiSessionService
 
                         return;
                     }
+                    if (str_starts_with($call['name'], 'http_')) {
+                        $pendingTool = ['call' => $call, 'turn_id' => $turnId, 'tool_calls' => $budget->toolCalls(), 'http_calls' => $budget->httpCalls() + 1, 'elapsed' => $budget->elapsed() + 10];
+                        $this->setPendingTool($session, $pendingTool);
+                    }
                     if ($call['name'] === 'enviar_midia' && array_keys($call['arguments']) === ['asset_id']
                         && is_int($call['arguments']['asset_id']) && $call['arguments']['asset_id'] > 0) {
-                        $pendingTool = ['call' => $call, 'turn_id' => $turnId, 'tool_calls' => $budget->toolCalls(), 'elapsed' => $budget->elapsed(), 'expires_at' => now()->addSeconds(AiMediaResult::CONFIRMATION_SECONDS)->toISOString()];
+                        $pendingTool = ['call' => $call, 'turn_id' => $turnId, 'tool_calls' => $budget->toolCalls(), 'http_calls' => $budget->httpCalls(), 'elapsed' => $budget->elapsed(), 'expires_at' => now()->addSeconds(AiMediaResult::CONFIRMATION_SECONDS)->toISOString()];
                         $this->setPendingTool($session, $pendingTool);
                     }
                     $result = $this->actions->execute($session, $call, $budget);

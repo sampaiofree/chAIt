@@ -105,6 +105,43 @@ test('campaign rejects invalid 24h window filters', function ($value) {
         ->assertUnprocessable()->assertJsonValidationErrors('window_24h');
 })->with(['invalid' => ['invalid'], 'array' => [['active']]]);
 
+test('leads and campaigns filter open human attendance within the workspace', function (string $attendance, array $indexes) {
+    $f = campaignFixture(7);
+    foreach (['open', 'in_progress', 'closed', 'bot', 'open'] as $i => $status) {
+        $f['contacts'][$i]->threads()->update(['status' => $status, 'human_opened_at' => $i === 4 ? null : now()]);
+    }
+    $f['contacts'][5]->threads()->delete();
+    Thread::factory()->create(['workspace_id' => $f['workspace']->id, 'contact_id' => $f['contacts'][6]->id,
+        'uazapi_connection_id' => $f['connection']->id, 'status' => 'in_progress', 'human_opened_at' => now()]);
+    // An open thread in another workspace must not count as attendance here.
+    $foreign = campaignFixture(1);
+    $foreign['contacts'][0]->threads()->update(['contact_id' => $f['contacts'][5]->id, 'status' => 'open', 'human_opened_at' => now()]);
+    $filters = ['attendance' => $attendance];
+    $ids = collect($indexes)->map(fn ($i) => $f['contacts'][$i]->id)->all();
+    $this->actingAs($f['user'])->get(route('workspaces.leads.index', $f['workspace']).'?'.http_build_query($filters))
+        ->assertOk()->assertInertia(fn (\Inertia\Testing\AssertableInertia $page) => $page
+            ->where('filters.attendance', $attendance)
+            ->where('leads.total', count($ids))
+            ->where('leads.data', fn ($leads) => collect($leads)->pluck('id')->sort()->values()->all() === $ids));
+    $this->postJson(route('workspaces.campaigns.preview', $f['workspace']), ['filters' => $filters])
+        ->assertOk()->assertJsonPath('leads.total', count($ids));
+    $campaign = campaignConfirm($f, ['filters' => $filters, 'confirm_all' => $attendance === 'all']);
+    expect($campaign->filters['attendance'])->toBe($attendance)
+        ->and($campaign->leads()->orderBy('lead_id')->pluck('lead_id')->all())->toBe($ids);
+})->with([
+    'all attendance' => ['all', [0, 1, 2, 3, 4, 5, 6]],
+    'open attendance' => ['open', [0, 1, 6]],
+    'without open attendance' => ['not_open', [2, 3, 4, 5]],
+]);
+
+test('leads and campaigns reject invalid attendance filters', function ($value) {
+    $f = campaignFixture();
+    $this->actingAs($f['user'])->getJson(route('workspaces.leads.index', $f['workspace']).'?'.http_build_query(['attendance' => $value]))
+        ->assertUnprocessable()->assertJsonValidationErrors('attendance');
+    $this->postJson(route('workspaces.campaigns.preview', $f['workspace']), ['filters' => ['attendance' => $value]])
+        ->assertUnprocessable()->assertJsonValidationErrors('attendance');
+})->with(['invalid attendance' => ['invalid'], 'attendance array' => [['open']]]);
+
 test('campaign starts exactly once per recipient and persists the randomized interval', function () {
     $f = campaignFixture();
     $c = campaignConfirm($f);
