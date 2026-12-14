@@ -4,6 +4,7 @@ namespace App\Services\Contacts;
 
 use App\Models\Message;
 use App\Models\Workspace;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
 use RuntimeException;
@@ -38,7 +39,7 @@ class LeadConversationExport
         return $state;
     }
 
-    public function write(Workspace $workspace, array $filters, string $path): void
+    public function write(Workspace $workspace, array $filters, string $path, array $period = []): void
     {
         File::ensureDirectoryExists(self::directory(), 0700);
         $stream = fopen($path, 'xb');
@@ -47,12 +48,18 @@ class LeadConversationExport
         }
 
         try {
+            if (! chmod($path, 0600)) {
+                throw new RuntimeException('Não foi possível proteger a exportação.');
+            }
+            $timezone = $workspace->timezone ?: 'UTC';
+            $from = isset($period['message_from']) ? Carbon::parse($period['message_from'], $timezone)->startOfDay()->utc() : null;
+            $until = isset($period['message_to']) ? Carbon::parse($period['message_to'], $timezone)->addDay()->startOfDay()->utc() : null;
             $firstLead = true;
             $this->append($stream, '[');
             app(LeadFilterService::class)->query($workspace, $filters)
                 ->with(['tags' => fn ($query) => $query->where('tags.workspace_id', $workspace->id)->where('contact_tag.workspace_id', $workspace->id)])
-                ->chunkById(200, function ($leads) use ($workspace, $stream, &$firstLead) {
-                    $messages = $this->messages($workspace->id, $leads->modelKeys());
+                ->chunkById(200, function ($leads) use ($workspace, $stream, $from, $until, &$firstLead) {
+                    $messages = $this->messages($workspace->id, $leads->modelKeys(), $from, $until);
                     foreach ($leads as $lead) {
                         $this->append($stream, ($firstLead ? '' : ',').substr($this->encode([
                             'lead_id' => $lead->id,
@@ -86,7 +93,7 @@ class LeadConversationExport
         }
     }
 
-    private function messages(int $workspaceId, array $contactIds): \Generator
+    private function messages(int $workspaceId, array $contactIds, ?Carbon $from, ?Carbon $until): \Generator
     {
         $query = Message::query()->select('messages.*')
             ->join('threads', function ($join) {
@@ -98,6 +105,8 @@ class LeadConversationExport
             ->where('messages.workspace_id', $workspaceId)
             ->whereIn('messages.contact_id', $contactIds)
             ->whereNotNull('messages.sent_at')
+            ->when($from, fn ($q) => $q->where('messages.sent_at', '>=', $from))
+            ->when($until, fn ($q) => $q->where('messages.sent_at', '<', $until))
             ->whereIn('messages.lifecycle_status', ['inbound', 'sent', 'delivered', 'read', 'played'])
             ->orderBy('messages.contact_id')->orderBy('messages.sent_at')->orderBy('messages.id');
         $last = null;
