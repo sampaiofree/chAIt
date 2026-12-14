@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Workspace;
 
 use App\Enums\WhatsAppNumberStatus;
+use App\Enums\WorkspaceRole;
 use App\Http\Controllers\Controller;
 use App\Models\Contact;
 use App\Models\Thread;
@@ -39,7 +40,7 @@ class LeadController extends Controller
         $leads = $q->orderBy('created_at', $data['order'] ?? 'desc')->orderBy('id', $data['order'] ?? 'desc')->paginate(25)->withQueryString()
             ->through(fn (Contact $lead) => array_merge($lead->makeHidden('channels')->toArray(), ['phone' => $lead->displayPhone()]));
 
-        return Inertia::render('leads/index', ['workspace' => $workspace->only('id', 'name'), 'leads' => $leads, 'filters' => $data, 'tags' => $workspace->tags()->orderBy('name')->get(), 'filterCatalog' => $service->catalog($workspace), 'canEdit' => $r->user()->hasLeadPermission($workspace, 'can_edit_leads'), 'canCreateTags' => $r->user()->hasLeadPermission($workspace, 'can_create_tags'), 'canCreateFields' => $r->user()->hasLeadPermission($workspace, 'can_create_contact_fields')]);
+        return Inertia::render('leads/index', ['workspace' => $workspace->only('id', 'name'), 'leads' => $leads, 'filters' => $data, 'canExport' => $r->user()->canAccessWorkspace($workspace, WorkspaceRole::Admin), 'tags' => $workspace->tags()->orderBy('name')->get(), 'filterCatalog' => $service->catalog($workspace), 'canEdit' => $r->user()->hasLeadPermission($workspace, 'can_edit_leads'), 'canCreateTags' => $r->user()->hasLeadPermission($workspace, 'can_create_tags'), 'canCreateFields' => $r->user()->hasLeadPermission($workspace, 'can_create_contact_fields')]);
     }
 
     public function show(Request $r, Workspace $workspace, Contact $lead)
