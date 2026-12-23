@@ -470,15 +470,14 @@ class FlowController extends Controller
     {
         $this->ensureCanManage($request, $workspace);
         $connection = UazapiConnection::where('workspace_id', $workspace->id)->first();
-        abort_unless($connection, 409, 'Configure primeiro uma conexão WhatsApp.');
 
         return Inertia::render('flows/triggers', [
             'workspace' => ['id' => $workspace->id, 'name' => $workspace->name],
-            'connection' => ['id' => $connection->id, 'phone' => $connection->phone, 'status' => $connection->status],
-            'flows' => $workspace->flows()->where('is_active', true)->orderBy('name')->get(['id', 'name', 'is_active']),
-            'inactive_flows' => $workspace->flows()->where('is_active', false)->orderBy('name')->get(['id', 'name']),
-            'settings' => DB::table('flow_trigger_settings')->where('uazapi_connection_id', $connection->id)->first(),
-            'keywords' => DB::table('flow_keyword_triggers')->where('uazapi_connection_id', $connection->id)->orderBy('position')->get(),
+            'connection' => $connection?->only(['id', 'phone', 'status']),
+            'flows' => $connection ? $workspace->flows()->where('is_active', true)->orderBy('name')->get(['id', 'name', 'is_active']) : [],
+            'inactive_flows' => $connection ? $workspace->flows()->where('is_active', false)->orderBy('name')->get(['id', 'name']) : [],
+            'settings' => $connection ? DB::table('flow_trigger_settings')->where('uazapi_connection_id', $connection->id)->first() : null,
+            'keywords' => $connection ? DB::table('flow_keyword_triggers')->where('uazapi_connection_id', $connection->id)->orderBy('position')->get() : [],
         ]);
     }
 

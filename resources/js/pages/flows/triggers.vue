@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { usePrivacy } from '@/composables/usePrivacy';
-const { phone: privatePhone } = usePrivacy();
+import { Button } from '@/components/ui/button';
 import AppNotice from '@/components/AppNotice.vue';
 import AutomationNavigation from '@/components/AutomationNavigation.vue';
 import AppIconButton from '@/components/AppIconButton.vue';
@@ -8,8 +8,14 @@ import { ChevronUp, ChevronDown, Plus } from '@lucide/vue';
 import { Input } from '@/components/ui/input';
 import AppSelect from '@/components/AppSelect.vue';
 import AppButton from '@/components/AppButton.vue';
-import { Head, Link } from '@inertiajs/vue3';
+import { Head, Link, usePage } from '@inertiajs/vue3';
 import { ref } from 'vue';
+
+const { phone: privatePhone } = usePrivacy();
+const page = usePage<{
+    isAdmin: boolean;
+    currentWorkspace: { id: number } | null;
+}>();
 type FlowOption = { id: number; name: string; is_active: boolean };
 type Keyword = {
     term: string;
@@ -19,7 +25,7 @@ type Keyword = {
 };
 const props = defineProps<{
     workspace: { id: number; name: string };
-    connection: { id: number; phone: string | null; status: string };
+    connection: { id: number; phone: string | null; status: string } | null;
     flows: FlowOption[];
     inactive_flows: { id: number; name: string }[];
     settings: {
@@ -104,16 +110,33 @@ async function save() {
     <main class="triggers-page">
         <AutomationNavigation :workspace-id="workspace.id" active="keywords" />
         <header>
-            <Link :href="`/workspaces/${workspace.id}/flows`">‹ Fluxos</Link
-            ><small
-                >{{ workspace.name }} ·
-                {{ privatePhone(connection.phone, 'WhatsApp') }} ·
-                {{ connection.status }}</small
-            >
+            <Link :href="`/workspaces/${workspace.id}/flows`">‹ Fluxos</Link>
+            <small>
+                {{ workspace.name }}
+                <template v-if="connection">
+                    · {{ privatePhone(connection.phone, 'WhatsApp') }} ·
+                    {{ connection.status }}
+                </template>
+            </small>
             <h1>Gatilhos de entrada</h1>
-            <p>Escolha quais fluxos ativos podem iniciar por esta conexão.</p>
+            <p v-if="connection">
+                Escolha quais fluxos ativos podem iniciar por esta conexão.
+            </p>
         </header>
-        <section>
+        <section v-if="!connection">
+            <h2>Conecte o WhatsApp para configurar os gatilhos</h2>
+            <p v-if="page.props.currentWorkspace?.id !== workspace.id">
+                Selecione o workspace {{ workspace.name }} antes de configurar o
+                WhatsApp.
+            </p>
+            <Button v-else-if="page.props.isAdmin" as-child class="mt-3">
+                <Link href="/settings/whatsapp">Conectar WhatsApp</Link>
+            </Button>
+            <p v-else>
+                Peça ao administrador do workspace para conectar o WhatsApp.
+            </p>
+        </section>
+        <section v-else>
             <h2>Primeiro contato</h2>
             <p>
                 Uma palavra-chave aplicável tem prioridade. Sem correspondência,
@@ -164,7 +187,7 @@ async function save() {
                 </AppSelect></label
             >
         </section>
-        <section>
+        <section v-if="connection">
             <h2>Palavras-chave</h2>
             <p>
                 As regras são verificadas de cima para baixo; a primeira
@@ -230,7 +253,7 @@ async function save() {
                 <Plus :size="16" />Adicionar palavra-chave
             </AppButton>
         </section>
-        <footer>
+        <footer v-if="connection">
             <AppNotice
                 v-if="notice"
                 :key="notice"

@@ -2,9 +2,9 @@ import { test, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import type { FlowGraph } from '../../resources/js/composables/useFlowAssistant';
 
-async function createFlow(page: Page) {
+async function createFlow(page: Page, email = 'admin@example.test') {
     await page.goto('/login');
-    await page.getByLabel('E-mail', { exact: true }).fill('admin@example.test');
+    await page.getByLabel('E-mail', { exact: true }).fill(email);
     await page.getByLabel('Senha', { exact: true }).fill('password');
     await page.getByRole('button', { name: 'Entrar', exact: true }).click();
     await expect(page).toHaveURL(/\/dashboard$/);
@@ -28,6 +28,22 @@ async function createFlow(page: Page) {
 
     return endpoint;
 }
+
+test('automation opens from the editor without a WhatsApp connection', async ({
+    page,
+}) => {
+    await createFlow(page, 'existing@example.test');
+    await page.getByRole('link', { name: 'Automação', exact: true }).click();
+    await expect(page).toHaveURL(/\/flow-triggers$/);
+    await expect(
+        page.getByRole('link', { name: 'Conectar WhatsApp' }),
+    ).toHaveAttribute('href', '/settings/whatsapp');
+    await expect(
+        page.getByRole('button', { name: 'Salvar gatilhos' }),
+    ).toHaveCount(0);
+    await page.getByRole('link', { name: 'Sequências', exact: true }).click();
+    await expect(page).toHaveURL(/\/sequences$/);
+});
 
 test('edits require Save and only one browser tab can edit', async ({
     page,
@@ -220,6 +236,7 @@ for (const width of [1440, 390]) {
         await expect
             .poll(async () => {
                 const graph = await readGraph();
+
                 return new Set(
                     graph.nodes.map(
                         ({ position }) => `${position.x},${position.y}`,
@@ -243,6 +260,7 @@ for (const width of [1440, 390]) {
         const bounds = await blocks.evaluateAll((elements) =>
             elements.map((element) => {
                 const { x, y, width, height } = element.getBoundingClientRect();
+
                 return { x, y, width, height };
             }),
         );
