@@ -198,6 +198,11 @@ function save() {
                                         privateName(form.display_name, '')
                                     "
                                     :readonly="privacyEnabled"
+                                    :aria-describedby="
+                                        privacyEnabled && canEdit
+                                            ? 'name-privacy'
+                                            : undefined
+                                    "
                                     @update:model-value="
                                         form.display_name = String($event)
                                     "
@@ -206,6 +211,14 @@ function save() {
                                         Boolean(form.errors.display_name)
                                     "
                                 />
+                                <p
+                                    v-if="privacyEnabled && canEdit"
+                                    id="name-privacy"
+                                    class="form-help"
+                                >
+                                    Desative o modo de privacidade para editar o
+                                    nome.
+                                </p>
                                 <p
                                     v-if="form.errors.display_name"
                                     class="form-error"
@@ -268,7 +281,7 @@ function save() {
                             </div>
                             <AppButton
                                 v-if="canCreateFields"
-                                variant="ghost"
+                                variant="secondary"
                                 size="sm"
                                 @click="fieldOpen = true"
                                 ><Plus :size="16" />Criar campo</AppButton
@@ -313,7 +326,7 @@ function save() {
                             </div>
                             <AppButton
                                 v-if="canCreateTags"
-                                variant="ghost"
+                                variant="secondary"
                                 size="sm"
                                 @click="tagOpen = true"
                                 ><Plus :size="16" />Criar etiqueta</AppButton
@@ -370,6 +383,11 @@ function save() {
                     class="leads-saved"
                     role="status"
                     ><Check :size="16" />Alterações salvas.</span
+                ><span
+                    v-else-if="form.isDirty"
+                    class="text-sm text-[var(--warning)]"
+                    role="status"
+                    >Alterações não salvas</span
                 ><span v-else class="form-help"
                     >As alterações serão aplicadas ao cadastro do contato.</span
                 ><AppButton type="submit" :loading="form.processing"

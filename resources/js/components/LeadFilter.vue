@@ -183,15 +183,21 @@ function add() {
 </template>
 <style scoped>
 .lead-filter {
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
     display: grid;
     gap: 16px;
 }
 label {
+    min-width: 0;
+    max-width: 100%;
     display: grid;
     gap: 6px;
     font-size: 14px;
 }
 select {
+    min-width: 0;
+    min-height: var(--control-height);
     border: 1px solid var(--border);
     border-radius: 6px;
     background: var(--background);

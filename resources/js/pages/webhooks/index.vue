@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import AppNotice from '@/components/AppNotice.vue';
+import AppStatus from '@/components/AppStatus.vue';
 import { Head, Link, router } from '@inertiajs/vue3';
 import { ref, watch } from 'vue';
 import { Plus, Copy } from '@lucide/vue';
@@ -75,7 +76,12 @@ async function copy(url: string) {
                     ><Plus :size="18" />Criar Webhook</AppButton
                 >
             </header>
-            <AppNotice v-if="notice" :key="notice" :variant="noticeError ? 'error' : 'success'">{{ notice }}</AppNotice>
+            <AppNotice
+                v-if="notice"
+                :key="notice"
+                :variant="noticeError ? 'error' : 'success'"
+                >{{ notice }}</AppNotice
+            >
             <div v-if="webhooks.length" class="webhook-list">
                 <article v-for="webhook in webhooks" :key="webhook.id">
                     <div>
@@ -86,10 +92,15 @@ async function copy(url: string) {
                         >
                         <p class="url">{{ webhook.url }}</p>
                     </div>
-                    <span class="status">{{
-                        webhook.status === 'active' ? 'Ativo' : 'Teste'
-                    }}</span
-                    ><AppButton
+                    <AppStatus
+                        :tone="
+                            webhook.status === 'active' ? 'success' : 'neutral'
+                        "
+                        >{{
+                            webhook.status === 'active' ? 'Ativo' : 'Teste'
+                        }}</AppStatus
+                    >
+                    <AppButton
                         variant="secondary"
                         :aria-label="`Copiar URL de ${webhook.name}`"
                         @click="copy(webhook.url)"
@@ -123,8 +134,14 @@ async function copy(url: string) {
                             required
                             maxlength="120"
                             :aria-invalid="Boolean(error)"
-                            aria-describedby="name-error"
+                            :aria-describedby="error ? 'name-error' : undefined"
                         />
+                        <small
+                            v-if="error"
+                            id="name-error"
+                            class="form-error"
+                            >{{ error }}</small
+                        >
                         <AppNotice v-if="error" :key="error" variant="error">
                             {{ error }}
                         </AppNotice>
@@ -184,6 +201,8 @@ article + article {
     border-top: 1px solid var(--border);
 }
 .webhook-name {
+    color: var(--link);
+    text-underline-offset: 3px;
     font-weight: 600;
     overflow-wrap: anywhere;
 }
@@ -193,12 +212,6 @@ article + article {
 .url {
     overflow-wrap: anywhere;
     margin-top: 6px;
-    font-size: 12px;
-}
-.status {
-    border-radius: var(--radius);
-    background: var(--secondary);
-    padding: 4px 8px;
     font-size: 12px;
 }
 .empty {

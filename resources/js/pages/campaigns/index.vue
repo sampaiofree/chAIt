@@ -122,14 +122,14 @@ function date(value: string) {
                 <h1>Campanhas</h1>
                 <p>Inicie um fluxo para cada lead do público confirmado.</p>
             </div>
-            <AppButton @click="open = !open">{{
+            <AppButton :aria-expanded="open" @click="open = !open">{{
                 open ? 'Fechar criação' : 'Nova campanha'
             }}</AppButton>
         </header>
-        <AppNotice v-if="!enabled"
-            >Os disparos aguardam ativação após validação operacional. Você pode
-            preparar e confirmar campanhas.</AppNotice
-        >
+        <p v-if="!enabled" role="status" class="campaign-warning">
+            <strong>Disparos desativados.</strong> Você pode preparar e
+            confirmar campanhas. Os disparos aguardam a validação operacional.
+        </p>
         <form
             v-if="open"
             class="campaign-card campaign-form"
@@ -151,11 +151,19 @@ function date(value: string) {
                     </option>
                 </select></label
             >
-            <p>
+            <p v-if="!flows.length" class="campaign-warning">
+                Ainda não há fluxos ativos. Ative um fluxo para poder
+                selecioná-lo aqui.
+            </p>
+            <p v-else>
                 O fluxo ficará bloqueado para edição, desativação e exclusão até
                 o encerramento desta campanha.
             </p>
-            <h3>Público estático</h3>
+            <h3>Público da campanha</h3>
+            <p>
+                Use os filtros para selecionar os leads. A lista definitiva será
+                registrada na confirmação.
+            </p>
             <LeadFilter v-model="form.filters" :catalog="catalog" show-search />
             <AppButton
                 :disabled="previewBusy"
@@ -167,13 +175,24 @@ function date(value: string) {
             >
             <p v-if="previewError" role="alert">{{ previewError }}</p>
             <section v-if="preview" aria-live="polite">
-                <strong>{{ preview.total }} leads selecionados</strong>
+                <strong v-if="preview.total"
+                    >{{ preview.total }}
+                    {{
+                        preview.total === 1
+                            ? 'lead selecionado'
+                            : 'leads selecionados'
+                    }}</strong
+                >
+                <p v-else>
+                    Nenhum lead encontrado. Revise os filtros e conte o público
+                    novamente.
+                </p>
                 <ul>
                     <li v-for="lead in preview.data" :key="lead.id">
                         #{{ lead.id }} · {{ privateName(lead.display_name) }}
                     </li>
                 </ul>
-                <div class="campaign-actions">
+                <div v-if="preview.last_page > 1" class="campaign-actions">
                     <AppButton
                         variant="ghost"
                         :disabled="previewBusy || preview.current_page <= 1"
@@ -193,6 +212,7 @@ function date(value: string) {
                     >
                 </div>
             </section>
+            <h3>Intervalos e horários</h3>
             <div class="campaign-grid">
                 <label
                     >Intervalo mínimo (segundos)<Input
@@ -221,9 +241,9 @@ function date(value: string) {
                 /></label>
             </div>
             <p>
-                Fuso: {{ workspace.timezone }}. A janela limita novos inícios;
-                fluxos iniciados continuam normalmente. A hora final é
-                exclusiva.
+                Horários em {{ workspace.timezone }}. A partir da hora final,
+                nenhum novo fluxo começa. Os que já começaram continuam
+                normalmente.
             </p>
             <label class="campaign-check"
                 ><input
@@ -242,12 +262,20 @@ function date(value: string) {
                     type="datetime-local"
                     required
             /></label>
-            <p v-if="preview">
-                Tempo teórico entre inícios: aproximadamente
-                {{ estimate }} minutos, sem considerar fila, janela e limites da
-                conexão. Não garante prazo nem entrega de mensagens.
+            <h3>Confirmação</h3>
+            <p v-if="!preview">
+                Clique em “Contar e visualizar público” antes de confirmar.
             </p>
-            <label v-if="all" class="campaign-check"
+            <p v-else-if="!preview.total">
+                A campanha precisa de pelo menos um lead. Revise os filtros e
+                conte o público novamente.
+            </p>
+            <p v-else-if="preview.total > 1">
+                Do primeiro ao último início, a estimativa é de {{ estimate }}
+                {{ estimate === 1 ? 'minuto' : 'minutos' }}, sem considerar a
+                fila, os horários e os limites da conexão.
+            </p>
+            <label v-if="all" class="campaign-check campaign-warning"
                 ><input
                     v-model="form.confirm_all"
                     type="checkbox"
@@ -260,9 +288,13 @@ function date(value: string) {
                     type="checkbox"
                     :disabled="!preview?.total"
                     required
-                />Confirmo o público de {{ preview?.total ?? '…' }} leads e o
-                fluxo selecionado. A configuração será imutável; a captura final
-                pode divergir da prévia.</label
+                />{{
+                    preview?.total
+                        ? `Confirmo o público de ${preview.total} ${preview.total === 1 ? 'lead' : 'leads'} e o fluxo selecionado.`
+                        : 'Confirmo o público e o fluxo selecionado.'
+                }}
+                A configuração não poderá ser alterada. A lista final pode
+                diferir da prévia.</label
             >
             <div v-if="Object.keys(form.errors).length" role="alert">
                 <p v-for="(error, key) in form.errors" :key="key">
@@ -292,18 +324,31 @@ function date(value: string) {
                 </thead>
                 <tbody>
                     <tr v-for="c in campaigns.data" :key="c.id">
-                        <td>
+                        <td data-label="Nome">
                             <Link :href="`${root}/${c.id}`">{{ c.name }}</Link>
                         </td>
-                        <td>
+                        <td data-label="Fluxo">
                             {{ c.flow?.name || 'Fluxo removido' }}
                         </td>
-                        <td>{{ date(c.scheduled_at) }}</td>
-                        <td>{{ campaignStates[c.status] }}</td>
-                        <td>
-                            {{ c.processed_count }} /
-                            {{ c.leads_count }} processados ·
-                            {{ c.started_count }} fluxos iniciados
+                        <td data-label="Início mínimo">
+                            {{ date(c.scheduled_at) }}
+                        </td>
+                        <td data-label="Situação">
+                            {{ campaignStates[c.status] }}
+                        </td>
+                        <td data-label="Progresso">
+                            {{ c.processed_count }} de {{ c.leads_count }}
+                            {{
+                                c.leads_count === 1
+                                    ? 'lead processado'
+                                    : 'leads processados'
+                            }}
+                            · {{ c.started_count }}
+                            {{
+                                c.started_count === 1
+                                    ? 'fluxo iniciado'
+                                    : 'fluxos iniciados'
+                            }}
                         </td>
                     </tr>
                     <tr v-if="!campaigns.data.length">

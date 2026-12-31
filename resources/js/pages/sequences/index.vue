@@ -4,6 +4,7 @@ import { Head, Link, router } from '@inertiajs/vue3';
 import { ref, watch } from 'vue';
 import { Plus } from '@lucide/vue';
 import AppButton from '@/components/AppButton.vue';
+import AppStatus from '@/components/AppStatus.vue';
 import AppSelect from '@/components/AppSelect.vue';
 import AppFormDialog from '@/components/AppFormDialog.vue';
 import AutomationNavigation from '@/components/AutomationNavigation.vue';
@@ -109,13 +110,16 @@ async function create() {
                 ><span
                     ><span class="mobile-label">Contatos ativos: </span
                     >{{ sequence.active_enrollments_count }}</span
-                ><span class="status">{{
-                    sequence.is_active
-                        ? 'Ativa'
-                        : sequence.published_version_id
-                          ? 'Inativa'
-                          : 'Rascunho'
-                }}</span></Link
+                ><AppStatus
+                    :tone="sequence.is_active ? 'success' : 'neutral'"
+                    >{{
+                        sequence.is_active
+                            ? 'Ativa'
+                            : sequence.published_version_id
+                              ? 'Inativa'
+                              : 'Rascunho'
+                    }}</AppStatus
+                ></Link
             >
         </div>
         <section v-else class="empty">
@@ -147,8 +151,16 @@ async function create() {
                         maxlength="120"
                         required
                         :aria-invalid="Boolean(error)"
-                        aria-describedby="sequence-name-error"
+                        :aria-describedby="
+                            error ? 'sequence-name-error' : undefined
+                        "
                     />
+                    <small
+                        v-if="error"
+                        id="sequence-name-error"
+                        class="form-error"
+                        >{{ error }}</small
+                    >
                     <AppNotice v-if="error" :key="error" variant="error">
                         {{ error }}
                     </AppNotice>
@@ -231,8 +243,21 @@ label {
 .sequence-row + .sequence-row {
     border-top: 1px solid var(--border);
 }
-.sequence-row:hover {
+.sequence-row:hover,
+.sequence-row:focus-visible {
     background: var(--muted);
+}
+.sequence-row:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+}
+.sequence-row strong {
+    color: var(--link);
+}
+.sequence-row:hover strong,
+.sequence-row:focus-visible strong {
+    text-decoration: underline;
+    text-underline-offset: 3px;
 }
 strong {
     overflow-wrap: anywhere;

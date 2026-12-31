@@ -216,7 +216,7 @@ onUnmounted(() => {
 
             <article class="connection-card">
                 <div class="connection-title">
-                    <div>
+                    <div role="status">
                         <span
                             class="status-dot"
                             :class="
@@ -227,7 +227,7 @@ onUnmounted(() => {
                         ></span>
                         <strong>{{ status(connection?.status) }}</strong>
                     </div>
-                    <AppButton :disabled="busy" @click="connect">{{
+                    <AppButton :loading="busy" @click="connect">{{
                         busy
                             ? 'Aguarde…'
                             : connection?.status === 'connected'
@@ -238,6 +238,7 @@ onUnmounted(() => {
                 <AppButton
                     v-if="realtimeEnabled"
                     class="connection-check"
+                    variant="secondary"
                     :disabled="busy"
                     @click="refresh(true)"
                     >Verificar conexão</AppButton
@@ -249,6 +250,38 @@ onUnmounted(() => {
                 <AppNotice v-if="error" :key="error" variant="error">{{
                     error
                 }}</AppNotice>
+                <p
+                    v-if="
+                        connection?.status !== 'connected' &&
+                        (qrCode || pairingCode)
+                    "
+                    class="pairing-help"
+                >
+                    No WhatsApp do celular, abra
+                    <strong>Dispositivos conectados</strong> e escolha
+                    <strong>Conectar dispositivo</strong>.
+                    {{
+                        qrCode
+                            ? 'Aponte a câmera para o QR Code abaixo.'
+                            : 'Use o código abaixo para concluir a conexão.'
+                    }}
+                </p>
+                <img
+                    v-if="qrCode && connection?.status !== 'connected'"
+                    class="qr-code"
+                    :src="
+                        qrCode.startsWith('data:')
+                            ? qrCode
+                            : `data:image/png;base64,${qrCode}`
+                    "
+                    alt="QR Code para conexão do WhatsApp"
+                />
+                <p
+                    v-if="pairingCode && connection?.status !== 'connected'"
+                    class="pairing-code"
+                >
+                    Código de pareamento: <strong>{{ pairingCode }}</strong>
+                </p>
                 <div class="details">
                     <div>
                         <small>Número</small
@@ -292,32 +325,6 @@ onUnmounted(() => {
                     :src="connection.profile_pic_url"
                     alt="Foto do perfil conectado"
                 />
-                <p
-                    v-if="
-                        connection?.status !== 'connected' &&
-                        (qrCode || pairingCode)
-                    "
-                    class="pairing-help"
-                >
-                    Abra o WhatsApp no celular e escolha Dispositivos conectados
-                    para concluir o pareamento.
-                </p>
-                <img
-                    v-if="qrCode && connection?.status !== 'connected'"
-                    class="qr-code"
-                    :src="
-                        qrCode.startsWith('data:')
-                            ? qrCode
-                            : `data:image/png;base64,${qrCode}`
-                    "
-                    alt="QR Code para conexão do WhatsApp"
-                />
-                <p
-                    v-if="pairingCode && connection?.status !== 'connected'"
-                    class="pairing-code"
-                >
-                    Código de pareamento: <strong>{{ pairingCode }}</strong>
-                </p>
             </article>
         </section>
     </SettingsLayout>
@@ -334,10 +341,9 @@ section > p {
     line-height: 1.5;
 }
 .workspace-name {
-    font-size: 10px;
-    color: var(--muted-foreground);
-    text-transform: uppercase;
-    letter-spacing: 1px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
 }
 .connection-card {
     position: relative;
@@ -349,6 +355,7 @@ section > p {
 }
 .connection-title {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 14px;
@@ -362,6 +369,7 @@ section > p {
     font-size: 14px;
 }
 .status-dot {
+    flex: none;
     width: 9px;
     height: 9px;
     border-radius: 50%;
@@ -375,30 +383,25 @@ section > p {
 }
 .details {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 18px;
-    padding-top: 22px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--form-field-gap);
+    margin-top: var(--section-gap);
+    padding-top: var(--section-gap);
+    border-top: 1px solid var(--border);
 }
 .details div {
     display: grid;
     gap: 5px;
 }
 .details small {
-    font-size: 10px;
-    color: var(--muted-foreground);
+    font-size: 12px;
+    color: var(--text-secondary);
 }
 .details strong {
-    font-size: 12px;
+    font-size: 14px;
+    font-weight: 500;
     color: var(--foreground);
     overflow-wrap: anywhere;
-}
-.notice {
-    padding: 10px;
-    background: var(--warning-soft);
-    border-radius: 8px;
-    color: var(--warning);
-    font-size: 12px;
-    line-height: 1.5;
 }
 .instance-avatar {
     width: 58px;
@@ -409,24 +412,37 @@ section > p {
 }
 .qr-code {
     display: block;
-    width: 200px;
-    height: 200px;
+    width: min(100%, 224px);
+    aspect-ratio: 1;
     object-fit: contain;
     margin: 12px auto 0;
     padding: 8px;
-    background: var(--card);
+    background: var(--primary-foreground);
     border: 1px solid var(--border);
     border-radius: 8px;
 }
 .pairing-help {
+    margin: var(--section-gap) auto 0;
+    max-width: 54ch;
+    text-wrap: balance;
     text-align: center;
-    color: var(--muted-foreground);
-    font-size: 12px;
+    color: var(--foreground);
+    font-size: 14px;
 }
 .pairing-code {
+    margin-top: var(--form-button-gap);
     text-align: center;
-    color: var(--muted-foreground);
-    font-size: 12px;
+    color: var(--text-secondary);
+    font-size: 14px;
+}
+.pairing-code strong {
+    display: inline-block;
+    border-radius: var(--radius);
+    background: var(--muted);
+    color: var(--foreground);
+    padding: 4px 8px;
+    font-size: 16px;
+    letter-spacing: 0.08em;
 }
 @media (max-width: 650px) {
     .details {

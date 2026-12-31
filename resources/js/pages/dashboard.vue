@@ -499,6 +499,7 @@ const avatarRetries = new Set<number>();
 const visibleAvatars = new Set<number>();
 const pendingMedia = ref<Message[]>([]);
 const expandedImage = ref('');
+const imageDialog = ref<HTMLDialogElement | null>(null);
 const renewedMedia = new Set<string>();
 const loadingMedia = new Set<string>();
 const mediaCache = new Map<
@@ -2890,8 +2891,11 @@ onUnmounted(() => {
                                         isImage(message) && message.media_url
                                     "
                                     class="image-preview"
+                                    aria-haspopup="dialog"
+                                    title="Ampliar imagem"
                                     @click="
-                                        expandedImage = message.media_url || ''
+                                        expandedImage = message.media_url || '';
+                                        imageDialog?.showModal();
                                     "
                                 >
                                     <img
@@ -2982,6 +2986,7 @@ onUnmounted(() => {
                                         v-else-if="
                                             message.sending_status === 'failed'
                                         "
+                                        class="delivery-error"
                                     >
                                         · Falhou</span
                                     ></small
@@ -3075,9 +3080,10 @@ onUnmounted(() => {
                             {{ voiceError }}
                         </AppNotice>
                         <form class="composer" @submit="sendMessage">
-                            <label class="attach" aria-label="Anexar arquivo"
+                            <label class="attach" title="Anexar arquivo"
                                 ><Plus :size="20" /><input
                                     type="file"
+                                    aria-label="Anexar arquivo"
                                     :disabled="composerBlocked"
                                     accept="image/*,video/mp4,video/quicktime,.pdf,.doc,.docx"
                                     @change="sendFile"
@@ -3193,6 +3199,7 @@ onUnmounted(() => {
                                 class="send"
                                 :disabled="composerBlocked || !draft.trim()"
                                 aria-label="Enviar mensagem"
+                                title="Enviar mensagem"
                             >
                                 <Send :size="18" />
                             </button>
@@ -3618,6 +3625,9 @@ onUnmounted(() => {
                         :contact-id="selected.contact.id"
                     />
                     <h3>Notas internas</h3>
+                    <p id="note-help" class="form-help">
+                        Visíveis apenas para a equipe.
+                    </p>
                     <div
                         v-for="note in selected.notes || []"
                         :key="note.id"
@@ -3632,6 +3642,8 @@ onUnmounted(() => {
                     <Textarea
                         v-model="noteDraft"
                         rows="3"
+                        aria-label="Adicionar nota interna"
+                        aria-describedby="note-help"
                         placeholder="Adicionar nota interna"
                     /><AppButton
                         variant="secondary"
@@ -3646,21 +3658,27 @@ onUnmounted(() => {
             <aside v-else class="profile-pane empty-profile">
                 O perfil do contato aparece aqui.
             </aside>
-            <div
-                v-if="expandedImage"
+            <dialog
+                ref="imageDialog"
                 class="image-modal"
-                @click.self="expandedImage = ''"
-                @keydown.esc="expandedImage = ''"
+                aria-label="Imagem ampliada"
+                @click.self="imageDialog?.close()"
+                @close="expandedImage = ''"
             >
                 <button
                     class="image-modal-close"
                     aria-label="Fechar imagem"
                     title="Fechar imagem"
-                    @click="expandedImage = ''"
+                    autofocus
+                    @click="imageDialog?.close()"
                 >
                     <X :size="20" /></button
-                ><img :src="expandedImage" alt="Imagem ampliada" />
-            </div>
+                ><img
+                    v-if="expandedImage"
+                    :src="expandedImage"
+                    alt="Imagem ampliada"
+                />
+            </dialog>
         </main>
     </div>
     <Dialog :open="filterOpen" @update:open="filterOpen = $event">
@@ -3706,6 +3724,10 @@ onUnmounted(() => {
                         Nenhuma etiqueta cadastrada.
                     </p>
                     <template v-else>
+                        <p class="form-help">
+                            A conversa aparece se o contato tiver pelo menos uma
+                            das etiquetas selecionadas.
+                        </p>
                         <div
                             v-if="selectedFilterTags.length"
                             class="filter-tag-chips"
@@ -3902,7 +3924,7 @@ onUnmounted(() => {
 .composer-hint {
     margin: 8px 12px 0;
     color: var(--muted-foreground);
-    font-size: 11px;
+    font-size: 12px;
 }
 .service-controls {
     display: grid;
@@ -4305,7 +4327,7 @@ onUnmounted(() => {
     padding: 8px 12px;
     border: 1px solid var(--border);
     border-radius: var(--radius-card);
-    font-size: 12px;
+    font-size: 14px;
     line-height: 1.5;
     overflow-wrap: anywhere;
     white-space: pre-wrap;
@@ -4320,9 +4342,13 @@ onUnmounted(() => {
 .bubble small {
     display: block;
     text-align: right;
-    color: var(--muted-foreground);
-    font-size: 9px;
+    color: var(--text-secondary);
+    font-size: 12px;
     margin-top: 4px;
+}
+.delivery-error {
+    color: var(--danger);
+    font-weight: 600;
 }
 .history-warning,
 .no-messages {
@@ -4400,6 +4426,10 @@ onUnmounted(() => {
     color: var(--accent-foreground);
     font-size: 20px;
     cursor: pointer;
+}
+.attach:focus-within {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
 }
 .attach input {
     position: absolute;
@@ -4490,7 +4520,8 @@ onUnmounted(() => {
 .note-area h3 {
     margin: 0;
     color: var(--foreground);
-    font-size: 11px;
+    font-size: 14px;
+    font-weight: 600;
 }
 .profile-data,
 .automation-pause {
@@ -4498,12 +4529,13 @@ onUnmounted(() => {
     padding: 12px 0;
     border-top: 1px solid var(--border);
     color: var(--muted-foreground);
-    font-size: 10px;
+    font-size: 13px;
 }
 .profile-data h3 {
     margin: 0 0 8px;
     color: var(--foreground);
-    font-size: 11px;
+    font-size: 14px;
+    font-weight: 600;
 }
 .profile-data p {
     margin: 5px 0;
@@ -4678,12 +4710,13 @@ onUnmounted(() => {
 }
 .note p {
     margin: 0 0 6px;
-    font-size: 10px;
+    font-size: 13px;
+    overflow-wrap: anywhere;
     line-height: 1.45;
     color: var(--foreground);
 }
 .note small {
-    font-size: 9px;
+    font-size: 12px;
     color: var(--muted-foreground);
 }
 .empty-profile {
@@ -4801,30 +4834,37 @@ onUnmounted(() => {
     object-fit: contain;
     border-radius: 8px;
 }
-.image-modal {
-    position: fixed;
-    z-index: 30;
-    inset: 0;
+.image-modal[open] {
     display: grid;
     place-items: center;
+    width: 100%;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    border: 0;
     padding: var(--page-gutter);
-    background: var(--overlay);
+    background: transparent;
     cursor: zoom-out;
+}
+.image-modal::backdrop {
+    background: var(--overlay);
 }
 .image-modal img {
     max-width: min(100%, 1200px);
-    max-height: 100%;
+    max-height: calc(100dvh - 2 * var(--page-gutter));
     object-fit: contain;
 }
 .image-modal-close {
     position: absolute;
     right: 18px;
     top: 12px;
-    width: 40px;
-    height: 40px;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
     border: 0;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.12);
+    background: rgb(0 0 0 / 70%);
     color: var(--primary-foreground);
     font-size: 28px;
     cursor: pointer;
@@ -5114,6 +5154,18 @@ onUnmounted(() => {
         font-size: 16px;
     }
 }
+@media (max-width: 359px) {
+    .composer {
+        margin-inline: 4px;
+        padding-inline: 4px;
+    }
+    .composer textarea {
+        padding-inline: 8px;
+    }
+    .composer textarea::placeholder {
+        font-size: 14px;
+    }
+}
 @media (min-width: 1024px) {
     .chat-heading .back {
         display: none;
@@ -5224,10 +5276,7 @@ onUnmounted(() => {
     border-inline-start: 3px solid var(--warning);
     background: var(--warning-soft);
 }
-.note p,
-.note small {
-    font-size: 12px;
-}
+
 @media (max-width: 1023px) {
     .conversations-title {
         margin-inline: 16px;

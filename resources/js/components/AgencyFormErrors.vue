@@ -6,3 +6,15 @@ defineProps<{ errors: Record<string, string> }>();
         <li v-for="(error, field) in errors" :key="field">{{ error }}</li>
     </ul>
 </template>
+<style scoped>
+.form-errors {
+    display: grid;
+    gap: 6px;
+    padding: 12px;
+    border-radius: var(--radius);
+    color: var(--danger);
+    background: var(--danger-soft);
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+</style>

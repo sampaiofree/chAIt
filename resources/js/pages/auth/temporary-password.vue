@@ -1,36 +1,39 @@
 <script setup lang="ts">
+import AuthCard from '@/components/auth/AuthCard.vue';
+import AuthInput from '@/components/auth/AuthInput.vue';
 import { Head, router, useForm } from '@inertiajs/vue3';
 import AppBrand from '@/components/AppBrand.vue';
 import AppButton from '@/components/AppButton.vue';
-import AgencyFormErrors from '@/components/AgencyFormErrors.vue';
-import { Input } from '@/components/ui/input';
+
 const form = useForm({ password: '', password_confirmation: '' });
 </script>
+
 <template>
     <Head title="Crie sua senha" />
-    <main class="initial-password">
+    <AuthCard
+        title="Crie sua senha definitiva"
+        description="Seu acesso foi criado com uma senha temporária. Escolha uma senha diferente para entrar no seu workspace."
+    >
+        <template #brand><AppBrand /></template>
         <form @submit.prevent="form.post('/primeiro-acesso/senha')">
-            <AppBrand />
-            <h1>Crie sua senha definitiva</h1>
-            <p>
-                Seu acesso foi criado com uma senha temporária. Defina uma nova
-                senha para começar a usar seu workspace.
-            </p>
-            <AgencyFormErrors :errors="form.errors" />
-            <label
-                >Nova senha<Input
-                    v-model="form.password"
-                    type="password"
-                    autocomplete="new-password"
-                    required
-            /></label>
-            <label
-                >Confirmar nova senha<Input
-                    v-model="form.password_confirmation"
-                    type="password"
-                    autocomplete="new-password"
-                    required
-            /></label>
+            <AuthInput
+                id="password"
+                label="Nova senha"
+                v-model="form.password"
+                type="password"
+                autocomplete="new-password"
+                :error="form.errors.password"
+                required
+            />
+            <AuthInput
+                id="password-confirmation"
+                label="Confirmar nova senha"
+                v-model="form.password_confirmation"
+                type="password"
+                autocomplete="new-password"
+                :error="form.errors.password_confirmation"
+                required
+            />
             <AppButton type="submit" :loading="form.processing"
                 >Salvar senha e entrar</AppButton
             >
@@ -41,39 +44,5 @@ const form = useForm({ password: '', password_confirmation: '' });
                 >Sair da conta</AppButton
             >
         </form>
-    </main>
+    </AuthCard>
 </template>
-<style scoped>
-.initial-password {
-    display: grid;
-    place-items: center;
-    min-height: 100dvh;
-    padding: 24px;
-}
-form {
-    display: grid;
-    gap: 20px;
-    width: min(100%, 440px);
-    padding: 28px;
-    border: 1px solid var(--border);
-    border-radius: 16px;
-    background: var(--card);
-}
-h1 {
-    font-size: 24px;
-    font-weight: 600;
-}
-p {
-    font-size: 14px;
-    color: var(--muted-foreground);
-}
-label {
-    display: grid;
-    gap: 8px;
-    font-size: 14px;
-}
-.initial-password :deep(.form-errors) {
-    color: var(--danger);
-    font-size: 14px;
-}
-</style>

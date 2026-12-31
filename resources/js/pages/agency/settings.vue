@@ -241,11 +241,13 @@ function saveSmtp() {
                 "
             >
                 <AgencyFormErrors :errors="test.errors" />
-                <p>
+                <p role="status">
                     {{
-                        smtpConfigured
-                            ? 'Configuração salva. Envie um teste para confirmar o funcionamento.'
-                            : 'Configure e salve o SMTP antes de testar. Sem ele, a recuperação de senha não poderá enviar e-mails.'
+                        smtp.isDirty
+                            ? 'Salve as alterações do SMTP para enviar um teste.'
+                            : smtpConfigured
+                              ? 'Configuração salva. Envie um teste para confirmar o funcionamento.'
+                              : 'Configure e salve o SMTP antes de testar. Sem ele, a recuperação de senha não poderá enviar e-mails.'
                     }}
                 </p>
                 <div>

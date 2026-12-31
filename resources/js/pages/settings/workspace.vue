@@ -101,17 +101,24 @@ function removeIcon() {
                             <label for="workspace-icon"
                                 >Ícone do workspace</label
                             >
-                            <div class="icon-preview">
-                                <img
-                                    v-if="workspace.icon_url"
-                                    :src="workspace.icon_url"
-                                    alt="Ícone atual do workspace"
-                                />
-                                <span v-else aria-label="Sem ícone">{{
-                                    workspace.name
-                                        .trim()
-                                        .charAt(0)
-                                        .toUpperCase() || '?'
+                            <div class="icon-current">
+                                <div class="icon-preview">
+                                    <img
+                                        v-if="workspace.icon_url"
+                                        :src="workspace.icon_url"
+                                        alt="Ícone atual do workspace"
+                                    />
+                                    <span v-else aria-hidden="true">{{
+                                        workspace.name
+                                            .trim()
+                                            .charAt(0)
+                                            .toUpperCase() || '?'
+                                    }}</span>
+                                </div>
+                                <span :aria-hidden="!!workspace.icon_url">{{
+                                    workspace.icon_url
+                                        ? 'Ícone atual'
+                                        : 'Sem ícone personalizado'
                                 }}</span>
                             </div>
                             <input
@@ -132,7 +139,9 @@ function removeIcon() {
                                 "
                             />
                             <small id="workspace-icon-help"
-                                >PNG, JPEG ou WebP, até 2 MB.</small
+                                >Escolha uma imagem PNG, JPEG ou WebP de até 2
+                                MB. O novo ícone aparecerá após salvar as
+                                alterações.</small
                             >
                             <small
                                 v-if="form.errors.icon"
@@ -146,7 +155,11 @@ function removeIcon() {
                     <AppNotice v-if="notice" :key="notice" variant="success">
                         {{ notice }}
                     </AppNotice>
-                    <AppNotice v-if="removeError" :key="removeError" variant="error">
+                    <AppNotice
+                        v-if="removeError"
+                        :key="removeError"
+                        variant="error"
+                    >
                         {{ removeError }}
                     </AppNotice>
                     <div class="form-actions">
@@ -189,16 +202,38 @@ function removeIcon() {
     font-weight: 500;
 }
 .form-field input[type='file'] {
+    width: 100%;
+    min-width: 0;
     max-width: 100%;
+    padding: 6px;
+    border: 1px solid var(--input);
+    border-radius: var(--radius);
+    min-height: var(--control-height);
+}
+.form-field input::file-selector-button {
+    background: var(--card);
+    border-radius: 4px;
+    padding: 4px 8px;
+    font-weight: 500;
+    margin-right: 8px;
+    cursor: pointer;
 }
 .form-field small {
-    color: var(--muted-foreground);
+    font-size: 12px;
+    color: var(--text-secondary);
 }
 .form-field .form-error,
 .form-error {
     color: var(--destructive);
 }
+.icon-current {
+    display: flex;
+    gap: var(--form-button-gap);
+    align-items: center;
+    color: var(--text-secondary);
+}
 .icon-preview {
+    flex: none;
     display: grid;
     place-items: center;
     width: 64px;

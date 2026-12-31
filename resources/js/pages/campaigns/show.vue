@@ -97,7 +97,11 @@ async function action(value: string) {
                 </p>
             </div>
         </header>
-        <p v-if="campaign.blocked_reason" role="status">
+        <p
+            v-if="campaign.blocked_reason"
+            role="status"
+            class="campaign-warning"
+        >
             {{
                 campaignReasons[campaign.blocked_reason] ||
                 campaign.blocked_reason
@@ -128,7 +132,7 @@ async function action(value: string) {
                     >Cancelar</AppButton
                 ></template
             ><AppButton
-                variant="ghost"
+                variant="danger"
                 :disabled="busy"
                 @click="action('delete')"
                 >Excluir campanha</AppButton
@@ -137,15 +141,17 @@ async function action(value: string) {
         <section class="campaign-card">
             <h2>Progresso do público confirmado</h2>
             <p>Total: {{ leads.total }}</p>
-            <div class="campaign-grid">
+            <div class="campaign-grid campaign-results">
                 <p v-for="(label, status) in recipientStates" :key="status">
                     {{ label }}: <strong>{{ counts[status] || 0 }}</strong>
                 </p>
             </div>
             <p>
-                “Fluxo iniciado” indica uma execução criada; não confirma
-                mensagem entregue. Pausar ou cancelar afeta somente os inícios
-                pendentes.
+                <strong
+                    >Um fluxo iniciado não garante a entrega da
+                    mensagem.</strong
+                >
+                Pausar ou cancelar afeta somente os inícios pendentes.
             </p>
         </section>
         <section class="campaign-card">
@@ -192,9 +198,11 @@ async function action(value: string) {
                 </thead>
                 <tbody>
                     <tr v-for="lead in leads.data" :key="lead.id">
-                        <td>#{{ lead.lead_id }}</td>
-                        <td>{{ recipientStates[lead.status] }}</td>
-                        <td>
+                        <td data-label="Lead">#{{ lead.lead_id }}</td>
+                        <td data-label="Resultado">
+                            {{ recipientStates[lead.status] }}
+                        </td>
+                        <td data-label="Motivo">
                             {{
                                 lead.reason_code
                                     ? campaignReasons[lead.reason_code] ||
@@ -202,7 +210,9 @@ async function action(value: string) {
                                     : '—'
                             }}
                         </td>
-                        <td>{{ lead.execution_id || '—' }}</td>
+                        <td data-label="Execução">
+                            {{ lead.execution_id || '—' }}
+                        </td>
                     </tr>
                 </tbody>
             </table>

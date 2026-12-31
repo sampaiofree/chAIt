@@ -1,6 +1,8 @@
 # Plano de implementação de UX do chAIt
 
-Atualizado em 21/11/2026. Planejamento baseado na revisão de `CHAIT-Design-System-UX-v1.md`, nas imagens de `docs/ux` e nas referências do editor apresentadas pelo responsável pelo produto. O andamento abaixo distingue implementação de validação.
+Atualizado em 31/12/2026. Planejamento baseado na revisão de `CHAIT-Design-System-UX-v1.md`, nas imagens de `docs/ux` e nas referências do editor apresentadas pelo responsável pelo produto. O andamento abaixo distingue implementação de validação.
+
+A [revisão das 41 páginas](revisao-views.md) registra as decisões por tela, as verificações locais e as limitações da rodada de dezembro.
 
 ## Direção
 
@@ -43,17 +45,17 @@ Capturas da revisão. [Painel no desktop](../../artifacts/design-review/fluxos-a
 - Verificação local: tipos e build passaram; dois testes de contadores passaram, incluindo busca e paginação; nove cenários de navegação e revisão responsiva passaram em Chromium. Capturas em `artifacts/design-review/conversas-etapa2-*` nos dois temas e quatro larguras.
 - Limitações: suíte ampla de chat apresentou 37 falhas (várias respostas 503 do acesso à conexão) e 83 aprovações. Isso não certifica integração real. Teclado virtual físico e restauração de histórico além da janela carregada ainda precisam de validação.
 
-### 3. Fluxos e Automação — planejado
+### 3. Fluxos e Automação — ajustes visuais implementados localmente
 
 - Alinhar busca, filtros, estado e criação nas listas de fluxos, gatilhos e sequências. Dar espaço para edição de etapas, condições e destinos.
 - Aceite: localizar fluxo pelo nome, identificar seu estado e consultar a sequência ou gatilho associado.
 
-### 4. Configurações e Administração — planejado
+### 4. Configurações e Administração — ajustes visuais implementados localmente
 
 - Agrupar formulários por tarefa e apresentar estado e próxima ação nas integrações. Facilitar comparação e ações de registros de equipe e usuários.
 - Aceite: identificar integração que exige atenção e editar usuário com as permissões existentes.
 
-### 5. Acesso e conta — planejado
+### 5. Acesso e conta — ajustes visuais implementados localmente
 
 - Aplicar padrões comuns de campos, foco, erros e botões à autenticação, recuperação de acesso, perfil, segurança e suporte. Priorizar leitura nas páginas legais.
 - Aceite: concluir recuperação de acesso e corrigir erro de formulário usando teclado e celular.

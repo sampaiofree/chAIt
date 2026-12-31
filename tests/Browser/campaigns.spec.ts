@@ -130,9 +130,9 @@ for (const width of [390, 1440]) {
         await page
             .getByRole('button', { name: 'Contar e visualizar público' })
             .click();
-        await expect(page.getByText('1 leads selecionados')).toBeVisible();
+        await expect(page.getByText('1 lead selecionado')).toBeVisible();
         await page.getByLabel('Confirmo a seleção de toda a base.').check();
-        await page.getByLabel(/Confirmo o público de 1 leads/).check();
+        await page.getByLabel(/Confirmo o público de 1 lead/).check();
         await noOverflow(page);
         await page.screenshot({
             path: testInfo.outputPath('creation.png'),

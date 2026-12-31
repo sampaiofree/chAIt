@@ -97,7 +97,9 @@ const editUrl = (id: number) =>
                 ><Plus :size="16" />Novo usuário</AppButton
             >
         </header>
-        <AppNotice v-if="success" :key="success" variant="success">{{ success }}</AppNotice>
+        <AppNotice v-if="success" :key="success" variant="success">{{
+            success
+        }}</AppNotice>
         <UserForm
             v-if="creating || editingUser"
             :key="editingUser?.id ?? 'new'"
@@ -208,7 +210,15 @@ const editUrl = (id: number) =>
                     </div>
                 </article>
             </div>
-            <p v-else class="empty">Nenhum usuário encontrado.</p>
+            <p v-else class="empty">
+                Nenhum usuário encontrado.
+                <span v-if="filters.search"
+                    >Confira o nome ou e-mail e tente novamente.</span
+                ><span v-else-if="filters.filter === 'owners'"
+                    >Selecione “Todos os usuários” para incluir os demais
+                    membros.</span
+                >
+            </p>
             <nav
                 v-if="users.last_page > 1"
                 class="pagination"
@@ -303,7 +313,7 @@ select {
 .user-row {
     border-top: 1px solid var(--border);
     display: grid;
-    grid-template-columns: minmax(150px, 1fr) minmax(180px, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
     align-items: start;
     gap: 16px;
     padding: 16px 0;
@@ -319,6 +329,15 @@ select {
 .user-info span,
 .memberships {
     color: var(--muted-foreground);
+}
+.page-header a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-height);
+    color: var(--link);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    font-size: 14px;
 }
 .edit-link,
 .pagination a {
@@ -341,7 +360,7 @@ select {
     color: var(--brand-strong);
     font-size: 14px;
 }
-@media (max-width: 640px) {
+@media (max-width: 860px) {
     .page-header {
         align-items: flex-start;
         flex-wrap: wrap;

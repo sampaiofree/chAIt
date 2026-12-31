@@ -94,30 +94,37 @@ function enter(id: number) {
                             type="email"
                             required
                     /></label>
-                    <p class="text-sm text-muted-foreground">
-                        Para uma conta nova, preencha também os dados abaixo.
-                        Combine a entrega do acesso diretamente com o cliente.
-                    </p>
-                    <label class="grid gap-2"
-                        >Nome do administrador<Input
-                            v-model="form.name"
-                            maxlength="255"
-                    /></label>
-                    <label class="grid gap-2"
-                        >WhatsApp com DDI<Input v-model="form.phone" type="tel"
-                    /></label>
-                    <label class="grid gap-2"
-                        >Senha inicial<Input
-                            v-model="form.password"
-                            type="password"
-                            autocomplete="new-password"
-                    /></label>
-                    <label class="grid gap-2"
-                        >Confirmar senha<Input
-                            v-model="form.password_confirmation"
-                            type="password"
-                            autocomplete="new-password"
-                    /></label>
+                    <fieldset class="grid min-w-0 gap-4 border-t pt-3">
+                        <legend class="pr-2 font-semibold">
+                            Apenas para uma conta nova
+                        </legend>
+                        <p class="text-sm text-muted-foreground">
+                            Preencha os dados abaixo. Combine a entrega do
+                            acesso diretamente com o cliente.
+                        </p>
+                        <label class="grid gap-2"
+                            >Nome do administrador<Input
+                                v-model="form.name"
+                                maxlength="255"
+                        /></label>
+                        <label class="grid gap-2"
+                            >WhatsApp com DDI<Input
+                                v-model="form.phone"
+                                type="tel"
+                        /></label>
+                        <label class="grid gap-2"
+                            >Senha inicial<Input
+                                v-model="form.password"
+                                type="password"
+                                autocomplete="new-password"
+                        /></label>
+                        <label class="grid gap-2"
+                            >Confirmar senha<Input
+                                v-model="form.password_confirmation"
+                                type="password"
+                                autocomplete="new-password"
+                        /></label>
+                    </fieldset>
                     <AppButton type="submit" :loading="form.processing"
                         >Criar cliente</AppButton
                     >

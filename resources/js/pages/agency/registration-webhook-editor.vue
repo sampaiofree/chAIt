@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { ArrowDown, ArrowUp } from '@lucide/vue';
 import { Head, Link } from '@inertiajs/vue3';
 import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue';
+import AppStatus from '@/components/AppStatus.vue';
 import AgencyPage from '@/components/AgencyPage.vue';
 import AgencyFormErrors from '@/components/AgencyFormErrors.vue';
 import AppButton from '@/components/AppButton.vue';
@@ -327,9 +329,24 @@ onBeforeUnmount(() => {
                         </select></label
                     >
                     <p>
-                        Situação salva:
-                        {{ registrationStates[snapshot.status] }}. Em Teste ou
-                        Desativado, os eventos não criam usuários ou workspaces.
+                        <AppStatus
+                            :tone="
+                                snapshot.status === 'active'
+                                    ? 'success'
+                                    : 'neutral'
+                            "
+                            >Situação salva:
+                            {{ registrationStates[snapshot.status] }}</AppStatus
+                        >
+                        <span
+                            v-if="form.status !== snapshot.status"
+                            class="mt-2 block"
+                            >A nova situação só entra em vigor ao salvar.</span
+                        >
+                        <span class="mt-2 block"
+                            >Em Teste ou Desativado, os eventos não criam
+                            usuários ou workspaces.</span
+                        >
                     </p>
                     <label class="form-field"
                         >URL secreta<Input
@@ -349,7 +366,7 @@ onBeforeUnmount(() => {
                             >Gerar nova URL</AppButton
                         >
                     </div>
-                    <p v-if="!snapshot.smtp_configured">
+                    <p v-if="!snapshot.smtp_configured" class="smtp-warning">
                         Configure o SMTP em
                         <Link href="/agencia/configuracoes"
                             >Configurações da agência</Link
@@ -367,6 +384,7 @@ onBeforeUnmount(() => {
                 <label class="form-field"
                     >JSON de exemplo<Textarea
                         v-model="payload"
+                        class="font-mono"
                         rows="8"
                         spellcheck="false"
                 /></label>
@@ -388,7 +406,7 @@ onBeforeUnmount(() => {
                         >Apagar exemplo</AppButton
                     >
                 </div>
-                <p v-if="snapshot.capture_until">
+                <p v-if="snapshot.capture_until" role="status">
                     Captura aguardando até
                     {{
                         new Date(snapshot.capture_until).toLocaleTimeString(
@@ -482,7 +500,8 @@ onBeforeUnmount(() => {
                                     :disabled="index === 0"
                                     :aria-label="`Mover parte ${index + 1} para cima`"
                                     @click="move(index, -1)"
-                                    >↑</AppButton
+                                    title="Mover para cima"
+                                    ><ArrowUp aria-hidden="true" /></AppButton
                                 ><AppButton
                                     variant="secondary"
                                     :disabled="
@@ -490,7 +509,8 @@ onBeforeUnmount(() => {
                                     "
                                     :aria-label="`Mover parte ${index + 1} para baixo`"
                                     @click="move(index, 1)"
-                                    >↓</AppButton
+                                    title="Mover para baixo"
+                                    ><ArrowDown aria-hidden="true" /></AppButton
                                 ><AppButton
                                     variant="secondary"
                                     :aria-label="`Remover parte ${index + 1}`"
@@ -622,10 +642,18 @@ onBeforeUnmount(() => {
                         class="record"
                     >
                         <div class="record-info">
-                            <strong>{{
-                                registrationStates[receipt.status] ??
-                                receipt.status
-                            }}</strong
+                            <AppStatus
+                                :tone="
+                                    receipt.status === 'created'
+                                        ? 'success'
+                                        : receipt.status === 'error'
+                                          ? 'danger'
+                                          : 'neutral'
+                                "
+                                >{{
+                                    registrationStates[receipt.status] ??
+                                    receipt.status
+                                }}</AppStatus
                             ><span>{{
                                 new Date(receipt.created_at).toLocaleString(
                                     'pt-BR',
@@ -634,13 +662,15 @@ onBeforeUnmount(() => {
                             ><span v-if="receipt.email"
                                 >{{ receipt.email }} ·
                                 {{ receipt.workspace_name }}</span
-                            ><span v-if="receipt.error_code">{{
-                                receipt.error_code
-                            }}</span
+                            ><span
+                                v-if="receipt.error_code"
+                                class="receipt-error"
+                                >Código: {{ receipt.error_code }}</span
                             ><span
                                 v-for="(messages, field) in receipt.errors ??
                                 {}"
                                 :key="field"
+                                class="receipt-error"
                                 >{{ messages.join(' ') }}</span
                             ><span v-if="receipt.delivery"
                                 >{{
@@ -648,7 +678,11 @@ onBeforeUnmount(() => {
                                 }}
                                 ·
                                 {{ receipt.delivery.attempts }}
-                                tentativa(s)</span
+                                {{
+                                    receipt.delivery.attempts === 1
+                                        ? 'tentativa'
+                                        : 'tentativas'
+                                }}</span
                             >
                         </div>
                         <AppButton
@@ -674,6 +708,15 @@ onBeforeUnmount(() => {
     min-width: 0;
     display: grid;
     gap: var(--section-gap);
+}
+.panel p.smtp-warning {
+    color: var(--warning);
+    background: var(--warning-soft);
+    padding: 12px;
+    border-radius: var(--radius);
+}
+.receipts .record-info span.receipt-error {
+    color: var(--danger);
 }
 .sample-actions {
     margin-top: 16px;

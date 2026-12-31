@@ -1,51 +1,52 @@
 <script setup lang="ts">
+import AuthCard from '@/components/auth/AuthCard.vue';
+import AuthInput from '@/components/auth/AuthInput.vue';
 import AppButton from '@/components/AppButton.vue';
-import { Input } from '@/components/ui/input';
 import { Head, useForm } from '@inertiajs/vue3';
 const form = useForm({ code: '', recovery_code: '' });
 </script>
+
 <template>
     <Head title="Verificação em duas etapas" />
-    <main class="auth-page">
-        <form
-            class="auth-card"
-            @submit.prevent="form.post('/two-factor-challenge')"
-        >
-            <h1>Verificação em duas etapas</h1>
-            <label
-                >Código de autenticação<Input
-                    v-model="form.code"
-                    autocomplete="one-time-code" /></label
-            ><label
-                >Código de recuperação<Input
-                    v-model="form.recovery_code" /></label
-            ><AppButton type="submit">Continuar</AppButton>
+    <AuthCard
+        title="Verificação em duas etapas"
+        description="Preencha apenas um dos campos. Use o código do aplicativo de autenticação ou um dos códigos de recuperação que você guardou."
+    >
+        <form @submit.prevent="form.post('/two-factor-challenge')">
+            <AuthInput
+                id="code"
+                label="Código de autenticação"
+                v-model="form.code"
+                inputmode="numeric"
+                autocomplete="one-time-code"
+                :error="form.errors.code"
+            />
+            <div class="alternative">ou</div>
+            <AuthInput
+                id="recovery-code"
+                label="Código de recuperação"
+                v-model="form.recovery_code"
+                :error="form.errors.recovery_code"
+            />
+            <AppButton type="submit" :loading="form.processing">{{
+                form.processing ? 'Verificando…' : 'Continuar'
+            }}</AppButton>
         </form>
-    </main>
+    </AuthCard>
 </template>
+
 <style scoped>
-.auth-page {
-    min-height: 100vh;
-    background: var(--background);
-    display: grid;
-    place-items: center;
-    font-family: var(--font-sans);
+.alternative {
+    display: flex;
+    align-items: center;
+    gap: var(--form-button-gap);
+    color: var(--text-secondary);
 }
-.auth-card {
-    display: grid;
-    gap: var(--form-field-gap);
-    width: min(90%, 400px);
-    background: var(--card);
-    padding: 32px;
-    border: 1px solid var(--border);
-    border-radius: 16px;
-}
-.auth-card label {
-    display: grid;
-    gap: var(--form-label-gap);
-    font-size: 14px;
-}
-.auth-card > [data-slot='button'][type='submit'] {
-    margin-top: calc(var(--form-actions-space) - var(--form-field-gap));
+.alternative::before,
+.alternative::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--border);
 }
 </style>

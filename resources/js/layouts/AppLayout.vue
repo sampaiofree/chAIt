@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { router, usePage } from '@inertiajs/vue3';
 import AppLoading from '@/components/AppLoading.vue';
 import { usePrivacy } from '@/composables/usePrivacy';
-import { EyeOff } from '@lucide/vue';
+import { Eye, EyeOff } from '@lucide/vue';
 import { PanelLeft, ChevronRight } from '@lucide/vue';
 import AppBrand from '@/components/AppBrand.vue';
 import AppNavigation from '@/components/AppNavigation.vue';
@@ -163,7 +163,13 @@ onBeforeUnmount(() => {
                                 : 'Ocultar números de WhatsApp'
                         "
                         @click="setPrivacy(!privacyEnabled)"
-                        ><EyeOff :size="20"
+                        ><Eye
+                            v-if="privacyEnabled"
+                            :size="20"
+                            aria-hidden="true" /><EyeOff
+                            v-else
+                            :size="20"
+                            aria-hidden="true"
                     /></Button>
                     <span v-if="privacyError" role="alert">{{
                         privacyError
@@ -225,7 +231,7 @@ onBeforeUnmount(() => {
     flex: none;
 }
 .privacy-shortcut[aria-pressed='true'] {
-    color: var(--primary);
+    color: var(--accent-foreground);
     background: var(--accent);
 }
 .topbar-divider {

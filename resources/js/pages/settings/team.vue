@@ -123,6 +123,10 @@ const roleName = (role: string) =>
                     <p>
                         Gerencie os usuários e as permissões de
                         {{ workspace.name }}.
+                        <template v-if="isAdmin">
+                            As alterações nas permissões são salvas
+                            automaticamente.
+                        </template>
                     </p>
                 </div>
                 <AppButton v-if="isAdmin" @click="openMemberForm"
@@ -168,6 +172,12 @@ const roleName = (role: string) =>
                             ><span class="role-badge">{{
                                 roleName(member.role)
                             }}</span>
+                            <span
+                                v-if="savingMembers.has(member.id)"
+                                role="status"
+                                class="member-saving"
+                                >Salvando…</span
+                            >
                         </div>
                     </div>
                     <div
@@ -177,7 +187,7 @@ const roleName = (role: string) =>
                         class="member-permissions"
                         :aria-busy="savingMembers.has(member.id)"
                     >
-                        <fieldset class="chat-permissions">
+                        <fieldset class="chat-permissions permission-group">
                             <legend>Conversas</legend>
                             <label
                                 v-for="permission in [
@@ -205,65 +215,77 @@ const roleName = (role: string) =>
                                 {{ permission[1] }}
                             </label>
                             <small
-                                >Todas inclui próprias, não atribuídas e de
-                                outros atendentes.</small
+                                >“Ver todas” inclui as próprias conversas, as de
+                                outros atendentes e as não atribuídas.</small
                             >
                         </fieldset>
-                        <label
-                            v-for="permission in [
-                                ['can_view_leads', 'Visualizar leads'],
-                                ['can_edit_leads', 'Editar leads'],
-                                ['can_create_tags', 'Criar etiquetas'],
-                                [
-                                    'can_create_contact_fields',
-                                    'Criar campos personalizados',
-                                ],
-                            ] as const"
-                            :key="permission[0]"
-                            class="form-checkbox"
-                            :for="`${permission[0]}-${member.id}`"
-                        >
-                            <Checkbox
-                                :id="`${permission[0]}-${member.id}`"
-                                :model-value="member[permission[0]]"
-                                :disabled="
-                                    !isAdmin || savingMembers.has(member.id)
-                                "
-                                @update:model-value="
-                                    update(member, permission[0], $event)
-                                "
-                            />{{ permission[1] }}
-                        </label>
-                        <label class="form-checkbox" :for="`flows-${member.id}`"
-                            ><Checkbox
-                                :id="`flows-${member.id}`"
-                                :model-value="member.can_manage_flows"
-                                :disabled="
-                                    !isAdmin || savingMembers.has(member.id)
-                                "
-                                @update:model-value="
-                                    update(member, 'can_manage_flows', $event)
-                                "
-                            />Criar e editar fluxos</label
-                        >
-                        <label
-                            class="form-checkbox"
-                            :for="`assistant-${member.id}`"
-                            ><Checkbox
-                                :id="`assistant-${member.id}`"
-                                :model-value="member.can_use_flow_assistant"
-                                :disabled="
-                                    !isAdmin || savingMembers.has(member.id)
-                                "
-                                @update:model-value="
-                                    update(
-                                        member,
-                                        'can_use_flow_assistant',
-                                        $event,
-                                    )
-                                "
-                            />Utilizar Assistente IA</label
-                        >
+                        <fieldset class="permission-group">
+                            <legend>Leads e dados de contato</legend>
+                            <label
+                                v-for="permission in [
+                                    ['can_view_leads', 'Visualizar leads'],
+                                    ['can_edit_leads', 'Editar leads'],
+                                    ['can_create_tags', 'Criar etiquetas'],
+                                    [
+                                        'can_create_contact_fields',
+                                        'Criar campos personalizados',
+                                    ],
+                                ] as const"
+                                :key="permission[0]"
+                                class="form-checkbox"
+                                :for="`${permission[0]}-${member.id}`"
+                            >
+                                <Checkbox
+                                    :id="`${permission[0]}-${member.id}`"
+                                    :model-value="member[permission[0]]"
+                                    :disabled="
+                                        !isAdmin || savingMembers.has(member.id)
+                                    "
+                                    @update:model-value="
+                                        update(member, permission[0], $event)
+                                    "
+                                />{{ permission[1] }}
+                            </label>
+                        </fieldset>
+                        <fieldset class="permission-group">
+                            <legend>Fluxos e IA</legend>
+                            <label
+                                class="form-checkbox"
+                                :for="`flows-${member.id}`"
+                                ><Checkbox
+                                    :id="`flows-${member.id}`"
+                                    :model-value="member.can_manage_flows"
+                                    :disabled="
+                                        !isAdmin || savingMembers.has(member.id)
+                                    "
+                                    @update:model-value="
+                                        update(
+                                            member,
+                                            'can_manage_flows',
+                                            $event,
+                                        )
+                                    "
+                                />Criar e editar fluxos</label
+                            >
+                            <label
+                                class="form-checkbox"
+                                :for="`assistant-${member.id}`"
+                                ><Checkbox
+                                    :id="`assistant-${member.id}`"
+                                    :model-value="member.can_use_flow_assistant"
+                                    :disabled="
+                                        !isAdmin || savingMembers.has(member.id)
+                                    "
+                                    @update:model-value="
+                                        update(
+                                            member,
+                                            'can_use_flow_assistant',
+                                            $event,
+                                        )
+                                    "
+                                />Utilizar Assistente IA</label
+                            >
+                        </fieldset>
                     </div>
                     <span v-else class="admin-access"
                         ><ShieldCheck :size="16" />Acesso administrativo</span
@@ -293,7 +315,11 @@ const roleName = (role: string) =>
                         v-model="form.name"
                         autocomplete="name"
                         :aria-invalid="!!form.errors.name"
-                        aria-describedby="member-name-help member-name-error"
+                        :aria-describedby="
+                            form.errors.name
+                                ? 'member-name-help member-name-error'
+                                : 'member-name-help'
+                        "
                     /><AppFieldHelp id="member-name-help" label="Ajuda"
                         >Obrigatório para uma nova conta.</AppFieldHelp
                     ><small
@@ -356,7 +382,11 @@ const roleName = (role: string) =>
                         type="password"
                         autocomplete="new-password"
                         :aria-invalid="!!form.errors.password"
-                        aria-describedby="member-password-help member-password-error"
+                        :aria-describedby="
+                            form.errors.password
+                                ? 'member-password-help member-password-error'
+                                : 'member-password-help'
+                        "
                     /><AppFieldHelp id="member-password-help" label="Ajuda"
                         >Obrigatória para uma nova conta.</AppFieldHelp
                     ><small
@@ -394,11 +424,11 @@ const roleName = (role: string) =>
                 :disabled="form.processing"
             >
                 <legend>Permissões</legend>
-                <fieldset class="chat-permissions">
+                <fieldset class="chat-permissions permission-group">
                     <legend>Conversas</legend>
                     <small
-                        >Todas inclui próprias, não atribuídas e de outros
-                        atendentes.</small
+                        >“Ver todas” inclui as próprias conversas, as de outros
+                        atendentes e as não atribuídas.</small
                     >
                     <label class="form-checkbox" for="member-own"
                         ><Checkbox
@@ -420,20 +450,23 @@ const roleName = (role: string) =>
                         />Ver conversas não atribuídas</label
                     >
                 </fieldset>
-                <label class="form-checkbox" for="member-flows"
-                    ><Checkbox
-                        id="member-flows"
-                        v-model="form.can_manage_flows"
-                        :disabled="form.processing"
-                    />Criar e editar fluxos</label
-                >
-                <label class="form-checkbox" for="member-assistant"
-                    ><Checkbox
-                        id="member-assistant"
-                        v-model="form.can_use_flow_assistant"
-                        :disabled="form.processing"
-                    />Utilizar Assistente IA</label
-                >
+                <fieldset class="permission-group">
+                    <legend>Fluxos e IA</legend>
+                    <label class="form-checkbox" for="member-flows"
+                        ><Checkbox
+                            id="member-flows"
+                            v-model="form.can_manage_flows"
+                            :disabled="form.processing"
+                        />Criar e editar fluxos</label
+                    >
+                    <label class="form-checkbox" for="member-assistant"
+                        ><Checkbox
+                            id="member-assistant"
+                            v-model="form.can_use_flow_assistant"
+                            :disabled="form.processing"
+                        />Utilizar Assistente IA</label
+                    >
+                </fieldset>
             </fieldset>
             <div class="form-actions">
                 <AppButton
@@ -457,7 +490,8 @@ const roleName = (role: string) =>
     margin-bottom: var(--section-gap);
 }
 .team-header p {
-    color: var(--muted-foreground);
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
     line-height: 1.6;
     margin: 0;
 }
@@ -465,6 +499,7 @@ const roleName = (role: string) =>
     flex: none;
 }
 .members-card {
+    container-type: inline-size;
     border: 1px solid var(--border);
     border-radius: var(--radius-card);
     background: var(--card);
@@ -493,8 +528,9 @@ const roleName = (role: string) =>
 }
 .member-row {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
+    flex-wrap: wrap;
     padding: var(--card-padding);
     gap: 16px;
     border-bottom: 1px solid var(--border);
@@ -531,35 +567,54 @@ const roleName = (role: string) =>
     border-radius: 50%;
     background: var(--secondary);
     color: var(--muted-foreground);
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     flex: none;
 }
 .role-badge {
     display: inline-block;
-    font-size: 11px;
+    font-size: 12px;
     padding: 2px 7px;
     border: 1px solid var(--border);
     border-radius: 5px;
     color: var(--muted-foreground);
 }
-.chat-permissions {
+.member-saving {
+    margin-left: 8px;
+    font-size: 12px;
+    color: var(--link);
+}
+.permission-group {
     display: grid;
+    min-width: 0;
+    align-content: start;
     gap: 8px;
     border: 0;
     padding: 0;
     margin: 0;
 }
-.chat-permissions legend {
+.permission-group legend {
     font-weight: 600;
+    font-size: 13px;
     margin-bottom: 8px;
 }
-.chat-permissions small {
-    color: var(--muted-foreground);
+.permission-group small {
+    color: var(--text-secondary);
+    font-size: 12px;
 }
 .member-permissions {
     display: grid;
-    gap: 10px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+    flex: 1 0 100%;
+    gap: var(--form-field-gap);
+}
+@container (min-width: 940px) {
+    .member-identity {
+        width: 24%;
+    }
+    .member-permissions {
+        flex-basis: 70%;
+    }
 }
 .admin-access {
     display: flex;
@@ -599,19 +654,17 @@ const roleName = (role: string) =>
     color: var(--muted-foreground);
     text-align: center;
 }
+@media (max-width: 1023px) {
+    .form-checkbox {
+        min-height: 44px;
+    }
+}
 @media (max-width: 640px) {
     .team-header {
         flex-direction: column;
     }
-    .member-row {
-        align-items: flex-start;
-        flex-direction: column;
-    }
     .team-fields {
         grid-template-columns: 1fr;
-    }
-    .form-checkbox {
-        min-height: 44px;
     }
 }
 </style>

@@ -46,6 +46,12 @@ const rules = ref<Keyword[]>(
 );
 const busy = ref(false);
 const notice = ref('');
+const connectionLabels: Record<string, string> = {
+    connected: 'Conectado',
+    connecting: 'Aguardando leitura do QR Code',
+    disconnected: 'Desconectado',
+    hibernated: 'Pausado',
+};
 function addRule() {
     rules.value.push({
         term: '',
@@ -115,7 +121,9 @@ async function save() {
                 {{ workspace.name }}
                 <template v-if="connection">
                     · {{ privatePhone(connection.phone, 'WhatsApp') }} ·
-                    {{ connection.status }}
+                    {{
+                        connectionLabels[connection.status] ?? connection.status
+                    }}
                 </template>
             </small>
             <h1>Gatilhos de entrada</h1>
@@ -139,9 +147,14 @@ async function save() {
         <section v-else>
             <h2>Primeiro contato</h2>
             <p>
-                Uma palavra-chave aplicável tem prioridade. Sem correspondência,
-                inicia o fluxo de boas-vindas; se não houver boas-vindas, usa a
-                resposta padrão.
+                As palavras-chave têm prioridade. Se nenhuma regra se aplicar ao
+                primeiro contato, o sistema usa o fluxo de boas-vindas. Se ele
+                estiver desativado, usa a resposta padrão, quando disponível.
+            </p>
+            <p v-if="!flows.length" class="flow-hint">
+                Nenhum fluxo ativo. Abra o editor em
+                <Link :href="`/workspaces/${workspace.id}/flows`">Fluxos</Link>
+                e clique em “Ativar” para disponibilizar o fluxo aqui.
             </p>
             <label
                 >Boas-vindas<AppSelect v-model="welcome">
@@ -190,11 +203,17 @@ async function save() {
         <section v-if="connection">
             <h2>Palavras-chave</h2>
             <p>
-                As regras são verificadas de cima para baixo; a primeira
-                aplicável inicia o fluxo.
+                As regras são avaliadas de cima para baixo. A primeira que
+                atender às condições inicia o fluxo.
             </p>
-            <article v-for="(rule, index) in rules" :key="index" class="rule">
+            <article
+                v-for="(rule, index) in rules"
+                :key="index"
+                class="rule"
+                :aria-labelledby="`rule-${index}`"
+            >
                 <div class="order">
+                    <h3 :id="`rule-${index}`">Regra {{ index + 1 }}</h3>
                     <AppIconButton
                         :disabled="index === 0"
                         @click="move(index, -1)"
@@ -284,14 +303,17 @@ async function save() {
 .triggers-page header {
     margin-bottom: var(--section-gap);
 }
-.triggers-page header a {
+.triggers-page a:not([data-slot='button']) {
     color: var(--link);
-    text-decoration: none;
+    text-decoration: underline;
+    text-underline-offset: 3px;
 }
 .triggers-page header small {
     display: block;
     margin-top: 20px;
     color: var(--muted-foreground);
+    font-size: 12px;
+    overflow-wrap: anywhere;
 }
 .triggers-page h1 {
     margin: 8px 0;
@@ -301,11 +323,18 @@ async function save() {
 .triggers-page h2 {
     margin: 0 0 8px;
     font-size: 16px;
+    font-weight: 600;
 }
 .triggers-page p {
-    color: var(--muted-foreground);
-    font-size: 13px;
+    color: var(--text-secondary);
+    font-size: 14px;
     line-height: 1.6;
+}
+.triggers-page .flow-hint {
+    margin-top: var(--form-field-gap);
+    padding: 12px;
+    border-radius: var(--radius);
+    background: var(--muted);
 }
 .triggers-page section {
     margin: var(--section-gap) 0;
@@ -318,33 +347,40 @@ async function save() {
     display: grid;
     gap: var(--form-label-gap);
     margin: var(--form-field-gap) 0;
-    color: var(--muted-foreground);
-    font-size: 12px;
-    font-weight: 650;
-}
-.triggers-page input:not([type='checkbox']),
-.triggers-page select {
-    min-width: 0;
-    padding: 8px 12px;
-    border: 1px solid var(--input);
-    border-radius: var(--radius);
-    background: var(--muted);
     color: var(--foreground);
-    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+}
+.triggers-page input[type='checkbox'] {
+    width: 18px;
+    height: 18px;
+    flex: none;
+    accent-color: var(--primary);
+}
+.triggers-page section > [data-slot='button'] {
+    max-width: 100%;
+    white-space: normal;
+    height: auto;
+    min-height: var(--control-height);
 }
 .rule {
     display: grid;
-    grid-template-columns:
-        48px minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr)
-        minmax(0, 1fr) auto;
+    grid-template-columns: auto repeat(3, minmax(0, 1fr)) auto auto;
     align-items: end;
-    gap: 10px;
-    padding: 10px 0;
+    gap: var(--form-button-gap);
+    margin-top: var(--form-field-gap);
+    padding: var(--form-field-gap) 0;
     border-top: 1px solid var(--border);
 }
 .order {
     display: grid;
-    gap: var(--form-button-gap);
+    grid-template-columns: auto auto;
+    gap: var(--form-label-gap);
+}
+.order h3 {
+    grid-column: 1 / -1;
+    font-size: 13px;
+    font-weight: 600;
 }
 .rule label {
     min-width: 0;
@@ -352,13 +388,10 @@ async function save() {
 }
 .rule .interrupt {
     min-height: var(--control-height);
-}
-.order button,
-.remove,
-.interrupt {
-    display: flex !important;
+    display: flex;
     align-items: center;
     gap: 8px;
+    cursor: pointer;
 }
 
 footer {
@@ -372,31 +405,39 @@ footer {
 footer p {
     margin-right: auto;
 }
-@container (max-width: 860px) {
+@container (max-width: 1020px) {
     .rule {
-        grid-template-columns: 35px minmax(0, 1fr) minmax(0, 1fr);
-    }
-    .rule .interrupt,
-    .rule .remove {
-        grid-column: 2/4;
-    }
-    .rule .remove {
-        justify-self: end;
-    }
-}
-@container (max-width: 640px) {
-    .triggers-page {
-        padding: 16px;
-    }
-}
-@container (max-width: 820px) {
-    .rule {
-        grid-template-columns: minmax(0, 1fr);
-        gap: 12px;
-        padding-block: 16px;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
     }
     .order {
         display: flex;
+        align-items: center;
+        grid-column: 1 / -1;
+    }
+    .order h3 {
+        margin-right: auto;
+    }
+    .rule .interrupt {
+        grid-column: 1 / 3;
+    }
+    .rule .remove {
+        grid-column: 3;
+        justify-self: end;
+    }
+}
+@container (max-width: 700px) {
+    .rule {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .rule .interrupt,
+    .rule .remove {
+        grid-column: auto;
+    }
+    .rule .remove {
+        justify-self: stretch;
+    }
+    .triggers-page input:not([type='checkbox']) {
+        font-size: 16px;
     }
 }
 </style>

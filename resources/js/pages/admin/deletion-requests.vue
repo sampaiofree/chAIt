@@ -1,5 +1,9 @@
 <script setup lang="ts">
-import AppLayout from '@/layouts/AppLayout.vue';
+import { Head } from '@inertiajs/vue3';
+const origins: Record<string, string> = {
+    web: 'Página de exclusão',
+    profile: 'Perfil',
+};
 defineProps<{
     requests: Array<{
         name: string;
@@ -11,20 +15,22 @@ defineProps<{
 }>();
 </script>
 <template>
-    <AppLayout
-        ><main class="requests">
-            <h1>Solicitações de exclusão</h1>
-            <p v-if="!requests.length">Nenhuma solicitação registrada.</p>
-            <article v-for="request in requests" :key="request.email">
-                <strong>{{ request.name }}</strong> — {{ request.email }}
-                <p>
-                    Solicitado em {{ request.created_at }} ·
-                    {{ request.origin }}
-                </p>
-                <p>Workspaces: {{ request.workspaces.join(', ') }}</p>
-            </article>
-        </main></AppLayout
-    >
+    <Head title="Solicitações de exclusão" />
+    <main class="requests">
+        <h1>Solicitações de exclusão</h1>
+        <p v-if="!requests.length">Nenhuma solicitação registrada.</p>
+        <article v-for="request in requests" :key="request.email">
+            <strong>{{ request.name }}</strong> — {{ request.email }}
+            <p>
+                Solicitado em {{ request.created_at }} ·
+                {{ origins[request.origin] ?? request.origin }}
+            </p>
+            <p v-if="request.workspaces.length">
+                Workspaces: {{ request.workspaces.join(', ') }}
+            </p>
+            <p v-else>Sem workspace</p>
+        </article>
+    </main>
 </template>
 <style scoped>
 .requests {

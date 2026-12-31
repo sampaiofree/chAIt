@@ -503,13 +503,13 @@ test('tag actions can be switched, combined, saved and undone on mobile', async 
     });
     const search = picker.getByRole('searchbox');
     await expect(search).toBeFocused();
-    await search.fill('Cliente');
+    await search.fill('Cliente do webhook');
     await expect(picker).toContainText('Nenhuma tag encontrada');
     await picker.getByRole('button', { name: 'Criar tag' }).click();
     const dialog = page.getByRole('dialog', { name: 'Criar tag' });
     const name = dialog.getByLabel('Nome da tag');
     await expect(name).toBeFocused();
-    await expect(name).toHaveValue('Cliente');
+    await expect(name).toHaveValue('Cliente do webhook');
     await dialog.getByLabel('Cor da tag').fill('#4338ca');
     await page.screenshot({
         path: testInfo.outputPath('create-tag-mobile.png'),
@@ -518,7 +518,9 @@ test('tag actions can be switched, combined, saved and undone on mobile', async 
     await dialog.getByRole('button', { name: 'Criar e adicionar' }).click();
     await expect(dialog).toHaveCount(0);
     await expect(
-        page.getByRole('button', { name: 'Desfazer adição da tag Cliente' }),
+        page.getByRole('button', {
+            name: 'Desfazer adição da tag Cliente do webhook',
+        }),
     ).toBeVisible();
     await trigger.click();
     await search.fill('interesse');
@@ -535,7 +537,9 @@ test('tag actions can be switched, combined, saved and undone on mobile', async 
     await expect(remove).toHaveAttribute('aria-pressed', 'true');
     await search.clear();
     await expect(
-        picker.getByRole('button', { name: 'Adicionar tag Cliente' }),
+        picker.getByRole('button', {
+            name: 'Adicionar tag Cliente do webhook',
+        }),
     ).toHaveAttribute('aria-pressed', 'true');
     await noOverflow(page);
     await page.screenshot({
@@ -547,7 +551,7 @@ test('tag actions can be switched, combined, saved and undone on mobile', async 
     await expect(page.getByRole('status')).toHaveText('Configuração salva.');
     await page.reload();
     const undoAdd = page.getByRole('button', {
-        name: 'Desfazer adição da tag Cliente',
+        name: 'Desfazer adição da tag Cliente do webhook',
     });
     const undoRemove = page.getByRole('button', {
         name: 'Desfazer remoção da tag Interesse IA',

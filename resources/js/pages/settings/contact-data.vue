@@ -213,7 +213,11 @@ function tabKeydown(event: KeyboardEvent) {
                         ><Plus :size="16" />Cadastrar campo</AppButton
                     >
                 </div>
-                <AppNotice v-if="fieldNotice" :key="fieldNotice" variant="success">
+                <AppNotice
+                    v-if="fieldNotice"
+                    :key="fieldNotice"
+                    variant="success"
+                >
                     {{ fieldNotice }}
                 </AppNotice>
                 <h2 class="list-heading">
@@ -332,6 +336,9 @@ function tabKeydown(event: KeyboardEvent) {
     <AppFormDialog
         :open="fieldOpen"
         :title="fieldId === null ? 'Cadastrar campo' : 'Editar campo'"
+        :description="
+            fieldId === null ? 'O novo campo será do tipo texto.' : undefined
+        "
         :busy="busy"
         :dirty="fieldForm.isDirty"
         @update:open="!$event && cancelField()"

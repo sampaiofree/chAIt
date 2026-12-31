@@ -130,10 +130,7 @@ onBeforeUnmount(() => {
             @click="showDialog"
             ><Download :size="16" />Exportar conversas</AppButton
         >
-        <span
-            v-if="pending"
-            class="text-sm text-muted-foreground"
-            role="status"
+        <span v-if="pending" class="text-sm text-muted-foreground" role="status"
             >Preparando exportação…</span
         >
         <a
@@ -152,7 +149,7 @@ onBeforeUnmount(() => {
     <AppFormDialog
         v-model:open="open"
         title="Exportar conversas"
-        description="Serão considerados os filtros já aplicados na lista de leads, incluindo todas as páginas. Apenas mensagens salvas no chAIt serão exportadas."
+        description="A exportação inclui as mensagens salvas neste workspace e considera os filtros aplicados em todas as páginas da lista de leads."
         :busy="starting"
         v-slot="{ close }"
     >
@@ -160,7 +157,11 @@ onBeforeUnmount(() => {
             <div class="form-fields">
                 <p class="text-sm">
                     {{ total }}
-                    {{ total === 1 ? 'lead na lista atual' : 'leads na lista atual' }}
+                    {{
+                        total === 1
+                            ? 'lead na lista atual'
+                            : 'leads na lista atual'
+                    }}
                 </p>
                 <p class="text-sm text-muted-foreground">
                     Período das mensagens (opcional). Deixe as duas datas em
@@ -189,13 +190,16 @@ onBeforeUnmount(() => {
                     />
                 </div>
                 <p class="text-sm text-muted-foreground">
-                    O arquivo JSON ficará disponível por até 24 horas.
-                    Não serão consultadas mensagens ou mídias na UAZAPI.
+                    O arquivo JSON ficará disponível por até 24 horas. Não serão
+                    consultadas mensagens ou mídias na UAZAPI.
                 </p>
                 <p v-if="error" class="form-error" role="alert">{{ error }}</p>
             </div>
             <div class="form-actions">
-                <AppButton variant="secondary" :disabled="starting" @click="close()"
+                <AppButton
+                    variant="secondary"
+                    :disabled="starting"
+                    @click="close()"
                     >Cancelar</AppButton
                 >
                 <AppButton type="submit" :loading="starting"

@@ -184,7 +184,7 @@ test('contact enrollment modal shares the backend service and preserves repeat e
 }) => {
     await login(page);
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.getByRole('button', { name: 'Abrir perfil do contato' }).click();
+    // At this desktop width the contact profile is already expanded.
     const section = page.getByRole('region', { name: 'Sequência do contato' });
     await expect(
         section.getByRole('button', {
@@ -238,10 +238,12 @@ test('flow and automation pages use the available width', async ({ page }) => {
 
     for (const width of [390, 1440, 1920]) {
         await page.setViewportSize({ width, height: 900 });
+
         for (const item of pages) {
             await page.goto(item.path);
             const content = page.locator(item.selector);
             await expect(content).toBeVisible();
+
             for (let state = 0; state < (width >= 1024 ? 2 : 1); state++) {
                 await noOverflow(page);
                 await expect
@@ -252,9 +254,11 @@ test('flow and automation pages use the available width', async ({ page }) => {
                         const availableWidth = await page
                             .locator('.app-page')
                             .evaluate((element) => element.clientWidth);
+
                         return Math.abs(contentWidth - availableWidth);
                     })
                     .toBeLessThan(1);
+
                 if (width >= 1024) {
                     await page
                         .getByRole('button', {

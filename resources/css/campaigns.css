@@ -1,9 +1,10 @@
 .campaign-page {
-    max-width: 1200px;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
     margin: 0 auto;
-    padding: 32px;
+    padding: var(--page-block-padding) var(--page-gutter) 32px;
     display: grid;
-    gap: 24px;
+    gap: var(--section-gap);
 }
 .campaign-page header,
 .campaign-actions {
@@ -17,7 +18,8 @@
     justify-content: flex-start;
 }
 .campaign-page h1 {
-    font-size: 26px;
+    font-size: 24px;
+    overflow-wrap: anywhere;
     font-weight: 650;
 }
 .campaign-page h2 {
@@ -25,6 +27,8 @@
     font-weight: 600;
 }
 .campaign-page h3 {
+    padding-top: 20px;
+    border-top: 1px solid var(--border);
     font-weight: 600;
 }
 .campaign-page p {
@@ -34,20 +38,26 @@
 .campaign-card {
     border: 1px solid var(--border);
     background: var(--card);
-    border-radius: 12px;
-    padding: 24px;
+    border-radius: var(--radius-card);
+    min-width: 0;
+    padding: var(--card-padding);
     display: grid;
     gap: 16px;
 }
 .campaign-form {
-    max-width: 850px;
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 900px;
 }
-.campaign-form label {
+.campaign-form > label {
+    min-width: 0;
     display: grid;
     gap: 6px;
     font-size: 14px;
 }
 .campaign-form select {
+    width: 100%;
+    min-width: 0;
+    min-height: var(--control-height);
     background: var(--background);
     border: 1px solid var(--border);
     border-radius: 6px;
@@ -55,7 +65,7 @@
 }
 .campaign-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
     gap: 16px;
 }
 .campaign-form .campaign-check {
@@ -64,33 +74,97 @@
     gap: 10px;
 }
 .campaign-check input {
-    margin-top: 4px;
+    margin-top: 2px;
+    width: 18px;
+    height: 18px;
+    flex: none;
+    accent-color: var(--primary);
 }
 .campaign-table {
-    overflow: auto;
+    container-type: inline-size;
+    overflow-x: auto;
+    display: block;
 }
 .campaign-table table {
     width: 100%;
+    min-width: 640px;
     text-align: left;
     font-size: 14px;
 }
 .campaign-table th,
 .campaign-table td {
+    overflow-wrap: anywhere;
     padding: 12px;
     border-bottom: 1px solid var(--border);
 }
+@container (max-width: 640px) {
+    .campaign-table table {
+        min-width: 0;
+    }
+    .campaign-table thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        clip-path: inset(50%);
+        overflow: hidden;
+    }
+    .campaign-table tbody,
+    .campaign-table tr {
+        display: grid;
+        gap: 12px;
+    }
+    .campaign-table tr + tr {
+        border-top: 1px solid var(--border);
+        padding-top: 16px;
+    }
+    .campaign-table td {
+        padding: 0;
+        border: 0;
+    }
+    .campaign-table td[data-label] {
+        display: grid;
+        grid-template-columns: 32% minmax(0, 1fr);
+        gap: 8px;
+    }
+    .campaign-table td[data-label]::before {
+        content: attr(data-label);
+        font-weight: 500;
+        color: var(--text-secondary);
+    }
+}
 .campaign-page a {
-    color: var(--primary);
+    color: var(--link);
+    text-decoration: underline;
+    text-underline-offset: 3px;
 }
 .campaign-page pre {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
-@media (max-width: 640px) {
-    .campaign-page {
-        padding: 20px 16px;
-    }
-    .campaign-card {
-        padding: 16px;
-    }
+.campaign-page .campaign-warning {
+    border-radius: var(--radius);
+    background: var(--warning-soft);
+    color: var(--warning);
+    padding: 12px;
+}
+.campaign-page [role='alert'],
+.campaign-page [role='alert'] p {
+    color: var(--danger);
+}
+.campaign-results p {
+    border-radius: var(--radius);
+    background: var(--muted);
+    padding: 12px;
+}
+.campaign-results strong {
+    display: block;
+    color: var(--foreground);
+    font-size: 20px;
+    font-variant-numeric: tabular-nums;
+}
+.campaign-grid label {
+    display: grid;
+    gap: var(--form-label-gap);
+    min-width: 0;
+    font-size: 14px;
 }

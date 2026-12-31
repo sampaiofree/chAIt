@@ -88,9 +88,12 @@ function save() {
                                         : 'profile-phone-help'
                                 "
                             />
-                            <AppFieldHelp id="profile-phone-help"
-                                 label="Ajuda">Informe DDI + número, somente dígitos. Ex.:
-                                5511999999999.</AppFieldHelp>
+                            <AppFieldHelp
+                                id="profile-phone-help"
+                                label="Formato do telefone"
+                                >Informe DDI + número, somente dígitos. Ex.:
+                                5511999999999.</AppFieldHelp
+                            >
                             <small
                                 v-if="form.errors.phone"
                                 id="profile-phone-error"
@@ -110,36 +113,54 @@ function save() {
                     </div>
                 </form>
             </div>
-            <section class="settings-card">
+            <section class="settings-card deletion-card">
                 <h2>Solicitar exclusão da conta</h2>
-                <p>
-                    Seu acesso será bloqueado e o pedido será analisado pela
-                    administração.
+                <p id="deletion-warning">
+                    Ao enviar o pedido,
+                    <strong>seu acesso será bloqueado imediatamente</strong>. A
+                    administração analisará a solicitação. Os dados não serão
+                    excluídos automaticamente.
                 </p>
                 <form @submit.prevent="deletion.delete('/settings/profile')">
                     <div class="deletion-field">
-                        <label
-                            >Senha
-                            <Input
-                                v-model="deletion.password"
-                                type="password"
-                                required
-                        /></label>
-                        <p v-if="deletion.errors.password" class="form-error">
-                            {{ deletion.errors.password }}
+                        <label for="deletion-password">Senha</label>
+                        <Input
+                            id="deletion-password"
+                            v-model="deletion.password"
+                            type="password"
+                            autocomplete="current-password"
+                            required
+                            :aria-invalid="!!deletion.errors.password"
+                            :aria-describedby="
+                                deletion.hasErrors
+                                    ? 'deletion-warning deletion-error'
+                                    : 'deletion-warning'
+                            "
+                        />
+                        <p
+                            v-if="deletion.hasErrors"
+                            id="deletion-error"
+                            class="form-error"
+                            role="alert"
+                        >
+                            {{ Object.values(deletion.errors).join(' ') }}
                         </p>
                     </div>
                     <div class="form-actions">
-                        <AppButton type="submit" :disabled="deletion.processing"
+                        <AppButton
+                            type="submit"
+                            variant="danger"
+                            :loading="deletion.processing"
                             >Solicitar exclusão</AppButton
                         >
                     </div>
                 </form>
             </section>
-            <p>
-                <a href="/privacidade">Privacidade</a> ·
-                <a href="/termos">Termos</a> · <a href="/suporte">Suporte</a>
-            </p>
+            <nav class="account-links" aria-label="Informações e suporte">
+                <a href="/privacidade">Privacidade</a>
+                <a href="/termos">Termos</a>
+                <a href="/suporte">Suporte</a>
+            </nav>
             <form class="logout-form" method="post" action="/logout">
                 <input
                     type="hidden"
@@ -153,19 +174,35 @@ function save() {
     >
 </template>
 <style scoped>
-.deletion-field,
-.deletion-field label {
+.settings-card.deletion-card {
+    border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+}
+.deletion-card h2 {
+    color: var(--danger);
+    font-size: 16px;
+    font-weight: 600;
+    margin-bottom: var(--form-label-gap);
+}
+.deletion-field {
     display: grid;
     gap: var(--form-label-gap);
 }
-.deletion-field p {
-    margin: 0;
+.deletion-field label {
+    font-size: 13px;
+    font-weight: 500;
 }
-.logout-form {
-    margin-top: 24px;
+.account-links {
+    display: flex;
+    column-gap: var(--form-field-gap);
+    flex-wrap: wrap;
+    margin: var(--form-field-gap) 0;
 }
-.saved {
-    color: var(--success);
-    margin-top: 16px;
+.account-links a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-height);
+    color: var(--link);
+    text-decoration: underline;
+    text-underline-offset: 3px;
 }
 </style>

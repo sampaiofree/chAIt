@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useAppNotifications } from '@/composables/useAppNotifications';
 import AppNotice from '@/components/AppNotice.vue';
+import AppStatus from '@/components/AppStatus.vue';
 import AppFieldHelp from '@/components/AppFieldHelp.vue';
 import { useMediaQuery } from '@vueuse/core';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
@@ -249,6 +250,25 @@ const catalog = computed(() => ({
         : undefined,
 }));
 const flowIsActive = ref(props.reference.is_active);
+const executionLabels: Record<string, string> = {
+    running: 'Em execução',
+    waiting_reply: 'Aguardando resposta',
+    waiting_ai: 'Aguardando a IA',
+    waiting_menu: 'Aguardando escolha no menu',
+    interrupted: 'Interrompida',
+    completed: 'Concluída',
+    failed: 'Falha na execução',
+};
+const triggerLabels: Record<string, string> = {
+    manual: 'Início manual',
+    keyword: 'Palavra-chave',
+    welcome: 'Boas-vindas',
+    default: 'Resposta padrão',
+    webhook: 'Webhook',
+    flow_jump: 'Encaminhamento de outro fluxo',
+    sequence: 'Sequência',
+    campaign: 'Campanha',
+};
 const editToken = crypto.randomUUID();
 const editLocked = ref(false);
 const editingBy = ref('');
@@ -1896,7 +1916,7 @@ onBeforeUnmount(() =>
                     :disabled="editorControlsDisabled"
                     aria-label="Nome do fluxo"
                     @input="markDirty"
-                /><small role="status">{{
+                /><small role="status" :data-state="status">{{
                     status === 'saved'
                         ? 'Todas as alterações salvas'
                         : status === 'dirty'
@@ -1948,9 +1968,9 @@ onBeforeUnmount(() =>
                             : 'Aguardando edição')
                     }}</span
                 >
-                <span class="published-pill flow-state" :class="{ 'published-pill--active': flowIsActive }">{{
+                <AppStatus class="flow-state" :tone="flowIsActive ? 'success' : 'neutral'">{{
                     flowIsActive ? 'Ativo' : 'Inativo'
-                }}</span>
+                }}</AppStatus>
                 <AppButton
                     v-if="flowIsActive"
                     variant="secondary"
@@ -2007,7 +2027,7 @@ onBeforeUnmount(() =>
                         <div class="ai-heading-copy">
                             <div class="ai-heading-line">
                                 <h1>Bloco IA</h1>
-                                <span>{{ flowIsActive ? 'Ativo' : 'Rascunho' }}</span>
+                                <AppStatus :tone="flowIsActive ? 'success' : 'neutral'">{{ flowIsActive ? 'Ativo' : 'Inativo' }}</AppStatus>
                             </div>
                             <p>Configure como a IA conversa e conduz o atendimento.</p>
                         </div>
@@ -2017,7 +2037,7 @@ onBeforeUnmount(() =>
                                 :disabled="editorControlsDisabled || blockNameInvalid || status === 'conflict'"
                                 @click="saveManually"
                             >{{ operation === 'save' || status === 'saving' ? 'Salvando...' : 'Salvar' }}</AppButton>
-                            <small role="status">{{
+                            <small role="status" :data-state="status">{{
                                 status === 'saved' ? 'Todas as alterações salvas'
                                 : status === 'dirty' ? 'Alterações aguardando salvamento'
                                 : status === 'saving' ? 'Salvando…'
@@ -3185,14 +3205,14 @@ onBeforeUnmount(() =>
                         </AppFieldHelp>
                         <div class="condition-resource-actions">
                             <AppButton
-                                variant="ghost"
+                                variant="secondary"
                                 @click="createReference('tags')"
-                                >Criar etiqueta</AppButton
+                                ><Plus :size="16" />Criar etiqueta</AppButton
                             >
                             <AppButton
-                                variant="ghost"
+                                variant="secondary"
                                 @click="createReference('fields')"
-                                >Criar campo</AppButton
+                                ><Plus :size="16" />Criar campo</AppButton
                             >
                         </div>
                     </section>
@@ -3661,12 +3681,10 @@ onBeforeUnmount(() =>
                             :key="execution.id"
                         >
                             <b>{{
-                                execution.status === 'waiting_menu'
-                                    ? 'Aguardando escolha no menu'
-                                    : execution.status
+                                executionLabels[execution.status] ?? execution.status
                             }}</b
                             ><small
-                                >{{ execution.trigger_source }} ·
+                                >{{ triggerLabels[execution.trigger_source] ?? execution.trigger_source }} ·
                                 {{
                                     new Date(execution.started_at).toLocaleString(
                                         'pt-BR',
@@ -3685,7 +3703,7 @@ onBeforeUnmount(() =>
     <AppNotice v-if="assistantConflict || assistantError || aiRunning" :variant="assistantConflict || assistantError ? 'error' : 'info'" :duration="0">
         <span>{{
             assistantConflict
-                ? 'A fluxo mudou. Suas alterações locais estão preservadas.'
+                ? 'O fluxo mudou. Suas alterações locais estão preservadas.'
                 : assistantError ||
                   'A IA está trabalhando. A edição manual está pausada.'
         }}</span>
@@ -3786,17 +3804,27 @@ onBeforeUnmount(() =>
 .condition-empty {
     padding: 12px;
     background: var(--accent);
+    color: var(--accent-foreground);
     border-radius: 8px;
 }
-.condition-error {
-    color: var(--destructive);
-    font-size: 12px;
+.block-config .condition-error {
+    color: var(--danger);
+    font-size: 13px;
+    overflow-wrap: anywhere;
     line-height: 1.5;
 }
 .condition-resource-actions {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 136px), 1fr));
+    margin-top: var(--form-button-gap);
     gap: 8px;
+}
+.condition-resource-actions button {
+    min-width: 0;
+    white-space: normal;
+    min-height: var(--control-height);
+    height: auto;
+    padding-inline: 8px;
 }
 .condition-check .field-label {
     font-size: 12px;
@@ -3923,7 +3951,7 @@ onBeforeUnmount(() =>
     margin-bottom: 20px;
 }
 .settings-panel:not(.settings-panel--ai) > header small {
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 700;
     letter-spacing: 0.8px;
     text-transform: uppercase;
@@ -4126,7 +4154,8 @@ onBeforeUnmount(() =>
 .run-activity article {
     padding: 8px 0;
     border-top: 1px solid var(--border);
-    font-size: 10px;
+    font-size: 14px;
+    overflow-wrap: anywhere;
 }
 .run-activity small {
     display: block;
@@ -4138,9 +4167,9 @@ onBeforeUnmount(() =>
 }
 .published-pill {
     align-self: center;
-    color: var(--muted-foreground);
-    font-size: 10px;
-    white-space: nowrap;
+    color: var(--text-secondary);
+    font-size: 12px;
+    overflow-wrap: anywhere;
 }
 .publish-button {
     white-space: nowrap;
@@ -4241,14 +4270,11 @@ onBeforeUnmount(() =>
     .settings-panel {
         padding: 14px 10px;
     }
-    .flow-title small {
-        font-size: 9px;
-    }
     .top-actions .primary,
     .top-actions .secondary,
     .canvas-top button {
         padding: 7px;
-        font-size: 9px;
+        font-size: 12px;
     }
     .canvas-top {
         top: 9px;
@@ -4383,8 +4409,21 @@ onBeforeUnmount(() =>
     padding: 0;
     font-weight: 600;
 }
+.flow-title input:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+}
 .flow-title small {
     font-size: 12px;
+}
+.editor-shell small[data-state='dirty'] {
+    color: var(--warning);
+    font-weight: 500;
+}
+.editor-shell small[data-state='conflict'],
+.editor-shell small[data-state='error'] {
+    color: var(--danger);
+    font-weight: 600;
 }
 </style>
 
@@ -4735,13 +4774,6 @@ onBeforeUnmount(() =>
     font-size: 24px;
     font-weight: 650;
 }
-.ai-heading-line span {
-    border-radius: 999px;
-    background: var(--accent);
-    color: var(--accent-foreground);
-    font-size: 12px;
-    padding: 2px 8px;
-}
 .ai-heading-copy p,
 .ai-save-bar small {
     color: var(--text-secondary);
@@ -5036,17 +5068,6 @@ onBeforeUnmount(() =>
 .flow-activity[open] {
     padding-bottom: 12px;
 }
-.flow-state {
-    border-radius: var(--radius);
-    padding: 4px 8px;
-    background: var(--muted);
-    font-size: 12px;
-    font-weight: 600;
-}
-.published-pill--active {
-    color: var(--success);
-    background: var(--success-soft);
-}
 @media (min-width: 1200px) {
     .editor-workspace--selected {
         grid-template-columns: minmax(0, 1fr) 320px;
@@ -5131,6 +5152,14 @@ onBeforeUnmount(() =>
 }
 .settings-panel .ai-editor-tab[data-state='active'] {
     color: var(--link);
+}
+@media (max-width: 1023px) {
+    .flow-title input,
+    .settings-panel :deep(input:not([type='checkbox'])),
+    .settings-panel :deep(textarea),
+    .settings-panel :deep(select) {
+        font-size: 16px;
+    }
 }
 </style>
 

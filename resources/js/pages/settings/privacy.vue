@@ -11,12 +11,16 @@ const { enabled, saving, error, setEnabled } = usePrivacy();
     <SettingsLayout active="privacy">
         <section>
             <h1>Privacidade</h1>
-            <p>Preferências de exibição de dados pessoais</p>
+            <p>
+                Esta preferência vale para sua conta em todos os seus
+                workspaces.
+            </p>
             <div class="settings-card">
                 <label class="privacy-option">
                     <input
                         type="checkbox"
                         role="switch"
+                        aria-describedby="privacy-help"
                         :checked="enabled"
                         :disabled="saving"
                         @change="
@@ -33,9 +37,8 @@ const { enabled, saving, error, setEnabled } = usePrivacy();
                         ></span
                     >
                 </label>
-                <p>
-                    Esta preferência se aplica apenas à sua conta, em todos os
-                    seus workspaces.
+                <p id="privacy-help">
+                    Números em mensagens e imagens ainda podem aparecer.
                 </p>
                 <AppNotice v-if="error" variant="error">{{ error }}</AppNotice>
                 <p v-if="saving" role="status">Salvando preferência…</p>
@@ -67,10 +70,6 @@ const { enabled, saving, error, setEnabled } = usePrivacy();
                     prévia são fictícios.
                 </p>
             </div>
-            <p class="privacy-help">
-                Proteção visual para gravações. Números dentro de mensagens e
-                imagens ainda podem aparecer.
-            </p>
         </section>
     </SettingsLayout>
 </template>
@@ -99,10 +98,17 @@ h2 {
     font-size: 16px;
     font-weight: 600;
 }
-.privacy-help {
-    margin-top: 20px;
+#privacy-help {
+    margin-top: var(--form-field-gap);
+    padding: 12px;
+    background: var(--warning-soft);
+    border-radius: var(--radius);
+    color: var(--foreground);
 }
 input {
+    flex: none;
+    width: 20px;
+    height: 20px;
     accent-color: var(--primary);
 }
 </style>

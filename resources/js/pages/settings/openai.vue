@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import AppNotice from '@/components/AppNotice.vue';
+import AppStatus from '@/components/AppStatus.vue';
 import AppButton from '@/components/AppButton.vue';
 import { Input } from '@/components/ui/input';
 import SettingsLayout from '@/layouts/SettingsLayout.vue';
@@ -67,19 +68,28 @@ async function submit(method: 'PUT' | 'DELETE') {
                 Use a chave da sua conta OpenAI para o Assistente de Fluxos e os
                 blocos IA deste workspace. O consumo ocorre nessa conta.
             </p>
-            <article class="settings-card">
-                <strong>{{
+            <article class="settings-card" :aria-busy="busy">
+                <AppStatus :tone="configured ? 'success' : 'neutral'">{{
                     configured ? 'Chave configurada' : 'Chave não configurada'
-                }}</strong>
-                <label
-                    >Chave de API
+                }}</AppStatus>
+                <div class="form-field">
+                    <label for="openai-key">Chave de API</label>
                     <Input
+                        id="openai-key"
                         v-model="key"
                         type="password"
                         autocomplete="off"
                         placeholder="sk-…"
+                        aria-describedby="openai-help"
                     />
-                </label>
+                    <small id="openai-help" class="form-help">
+                        {{
+                            configured
+                                ? 'A chave atual fica oculta. Cole uma nova chave e clique em “Substituir chave” para trocá-la neste workspace.'
+                                : 'Cole a chave de API da sua conta OpenAI. Ela deve começar com sk-.'
+                        }}
+                    </small>
+                </div>
                 <div class="actions">
                     <AppButton
                         :disabled="busy || !key.trim()"
@@ -96,8 +106,12 @@ async function submit(method: 'PUT' | 'DELETE') {
                         Remover chave
                     </AppButton>
                 </div>
-                <AppNotice v-if="error" :key="error" variant="error">{{ error }}</AppNotice>
-                <AppNotice v-if="notice" :key="notice" variant="success">{{ notice }}</AppNotice>
+                <AppNotice v-if="error" :key="error" variant="error">{{
+                    error
+                }}</AppNotice>
+                <AppNotice v-if="notice" :key="notice" variant="success">{{
+                    notice
+                }}</AppNotice>
             </article>
         </section>
     </SettingsLayout>
@@ -105,7 +119,9 @@ async function submit(method: 'PUT' | 'DELETE') {
 
 <style scoped>
 section > small {
+    font-size: 12px;
     color: var(--muted-foreground);
+    overflow-wrap: anywhere;
 }
 h1 {
     font-size: 24px;
@@ -120,20 +136,11 @@ article {
     display: grid;
     gap: var(--form-field-gap);
 }
-label {
-    display: grid;
-    gap: var(--form-label-gap);
-    font-size: 13px;
-}
 
 .actions {
     margin-top: calc(var(--form-actions-space) - var(--form-field-gap));
     display: flex;
     gap: var(--form-button-gap);
     flex-wrap: wrap;
-}
-
-.error {
-    color: var(--destructive);
 }
 </style>

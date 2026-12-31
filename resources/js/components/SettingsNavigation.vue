@@ -19,6 +19,8 @@ function revealActive() {
 }
 onMounted(() => {
     revealActive();
+    // A fonte carregada pode alterar a largura das abas depois da montagem.
+    void document.fonts.ready.then(revealActive);
     window.addEventListener('resize', revealActive);
 });
 onBeforeUnmount(() => window.removeEventListener('resize', revealActive));
@@ -78,6 +80,11 @@ const items = computed(() => [
 }
 .settings-navigation a:hover {
     color: var(--foreground);
+}
+.settings-navigation a:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+    border-radius: var(--radius);
 }
 .settings-navigation a[aria-current='page'] {
     color: var(--brand-strong);

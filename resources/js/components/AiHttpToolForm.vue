@@ -80,6 +80,10 @@ function changed() {
                         "
                         @input="changed"
                 /></label>
+                <p v-if="header.secret_ref" class="form-help">
+                    Deixe o valor em branco para manter o que já está salvo. Se
+                    mudar o nome do header, informe o valor novamente.
+                </p>
                 <AppButton
                     variant="secondary"
                     @click="

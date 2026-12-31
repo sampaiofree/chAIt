@@ -3,6 +3,7 @@ import { Plus, Search, Workflow, Folder, Ellipsis } from '@lucide/vue';
 import { Input } from '@/components/ui/input';
 import { buttonVariants } from '@/components/ui/button';
 import AppButton from '@/components/AppButton.vue';
+import AppStatus from '@/components/AppStatus.vue';
 import { Head, Link, router } from '@inertiajs/vue3';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import AppDialog from '@/components/AppDialog.vue';
@@ -130,7 +131,14 @@ function toggleDestinations(key: string) {
     activeDestination.value = activeDestination.value === key ? null : key;
 }
 function onKeydown(event: KeyboardEvent) {
-    if (event.key === 'Escape') closeMenus();
+    if (event.key !== 'Escape' || !activeMenu.value) return;
+    if (event.target instanceof Element) {
+        event.target
+            .closest('.action-wrap')
+            ?.querySelector<HTMLButtonElement>('.menu-toggle')
+            ?.focus();
+    }
+    closeMenus();
 }
 onMounted(() => window.addEventListener('keydown', onKeydown));
 onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
@@ -351,7 +359,9 @@ async function deleteFlow(flow: FlowSummary) {
             'DELETE',
         );
         if (result.meta?.media_cleanup_pending) {
-            await alert('Alteração concluída; exclusão de arquivos pendente de conclusão automática.');
+            await alert(
+                'Alteração concluída; exclusão de arquivos pendente de conclusão automática.',
+            );
         }
         reloadLibrary();
     } catch (error) {
@@ -417,6 +427,7 @@ async function deleteFlow(flow: FlowSummary) {
                     <span aria-hidden="true"><Search :size="16" /></span>
                     <Input
                         v-model="query"
+                        aria-label="Buscar fluxo pelo nome em todas as pastas"
                         placeholder="Buscar fluxo pelo nome"
                     />
                 </label>
@@ -430,6 +441,9 @@ async function deleteFlow(flow: FlowSummary) {
                 </AppButton>
             </div>
 
+            <p v-if="query.trim()" class="search-scope">
+                Busca em todas as pastas do workspace.
+            </p>
             <section
                 v-if="visibleFolders.length"
                 class="library-section"
@@ -452,7 +466,12 @@ async function deleteFlow(flow: FlowSummary) {
                             <span class="item-info"
                                 ><strong>{{ folder.name }}</strong
                                 ><small
-                                    >{{ folder.flows_count }} fluxo(s)</small
+                                    >{{ folder.flows_count }}
+                                    {{
+                                        folder.flows_count === 1
+                                            ? 'fluxo'
+                                            : 'fluxos'
+                                    }}</small
                                 ></span
                             >
                         </Link>
@@ -574,15 +593,21 @@ async function deleteFlow(flow: FlowSummary) {
                             <span class="item-info">
                                 <strong>{{ flow.name }}</strong>
                                 <small>
-                                    {{ flow.is_active ? 'Ativo' : 'Inativo' }}
-                                    <template v-if="query.trim()">
+                                    <span class="mobile-status"
+                                        >{{
+                                            flow.is_active ? 'Ativo' : 'Inativo'
+                                        }}
                                         ·
+                                    </span>
+                                    <template v-if="query.trim()">
                                         {{
                                             folderPath(flow.folder_id)
                                         }}</template
                                     >
                                     <template v-else>
-                                        · atualizado em
+                                        <span class="max-md:sr-only"
+                                            >Atualizado em
+                                        </span>
                                         {{
                                             new Intl.DateTimeFormat('pt-BR', {
                                                 dateStyle: 'short',
@@ -593,9 +618,13 @@ async function deleteFlow(flow: FlowSummary) {
                                 </small>
                             </span>
                         </Link>
-                        <span class="status-pill">{{
-                            flow.is_active ? 'Ativo' : 'Inativo'
-                        }}</span>
+                        <AppStatus
+                            class="status-pill"
+                            :tone="flow.is_active ? 'success' : 'neutral'"
+                            >{{
+                                flow.is_active ? 'Ativo' : 'Inativo'
+                            }}</AppStatus
+                        >
                         <div class="action-wrap" @click.stop>
                             <button
                                 class="menu-toggle"
@@ -745,7 +774,8 @@ async function deleteFlow(flow: FlowSummary) {
 }
 .page-header small {
     color: var(--muted-foreground);
-    font-size: 10px;
+    font-size: 12px;
+    overflow-wrap: anywhere;
     letter-spacing: 1px;
     text-transform: uppercase;
 }
@@ -791,8 +821,10 @@ async function deleteFlow(flow: FlowSummary) {
     background: var(--card);
     color: var(--muted-foreground);
 }
-.flow-search .library-section {
-    margin-top: 22px;
+.search-scope {
+    color: var(--text-secondary);
+    font-size: 13px;
+    margin-bottom: var(--form-field-gap);
 }
 .library-section h2 {
     margin: 0 0 9px;
@@ -868,11 +900,9 @@ async function deleteFlow(flow: FlowSummary) {
 }
 .status-pill {
     flex: none;
-    padding: 5px 8px;
-    border-radius: 20px;
-    background: var(--warning-soft);
-    color: var(--warning);
-    font-size: 9px;
+}
+.mobile-status {
+    display: none;
 }
 .action-wrap {
     position: relative;
@@ -980,8 +1010,18 @@ async function deleteFlow(flow: FlowSummary) {
     .header-actions {
         flex-wrap: wrap;
     }
-    .status-pill {
+    .library-row .status-pill {
         display: none;
+    }
+    .mobile-status {
+        display: inline;
+    }
+    .item-info small {
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+    .library-toolbar .flow-search {
+        flex-basis: 100%;
     }
     .library-toolbar {
         flex-wrap: wrap;
@@ -1011,11 +1051,9 @@ async function deleteFlow(flow: FlowSummary) {
 .item-info small {
     font-size: 12px;
 }
-.status-pill {
-    font-size: 11px;
-}
 .flow-search {
     min-height: var(--control-height);
+    min-width: 0;
 }
 .flow-search input {
     border: 0;
@@ -1032,6 +1070,11 @@ async function deleteFlow(flow: FlowSummary) {
 .flow-search input:focus-visible {
     outline: 0;
     box-shadow: none;
+}
+@media (max-width: 1023px) {
+    .flow-search input {
+        font-size: 16px;
+    }
 }
 .menu-toggle {
     min-width: var(--control-height);

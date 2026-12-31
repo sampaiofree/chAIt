@@ -1,16 +1,20 @@
 <script setup lang="ts">
+import AuthCard from '@/components/auth/AuthCard.vue';
+import AuthInput from '@/components/auth/AuthInput.vue';
+import AppButton from '@/components/AppButton.vue';
 import { Head, useForm } from '@inertiajs/vue3';
 import { ref } from 'vue';
 const email = useForm({ email: '' });
 const code = useForm({ code: '' });
 const sent = ref(false);
 </script>
+
 <template>
     <Head title="Solicitar exclusão de conta" />
-    <main class="card">
-        <h1>Solicitar exclusão de conta</h1>
-        <p>
-            Após confirmar o e-mail, seu acesso será bloqueado e a administração
+    <AuthCard title="Solicitar exclusão de conta">
+        <p class="warning">
+            Após confirmar o e-mail,
+            <strong>seu acesso será bloqueado</strong> e a administração
             analisará seu pedido. Os dados ainda não serão excluídos
             automaticamente.
         </p>
@@ -21,58 +25,56 @@ const sent = ref(false);
                 })
             "
         >
-            <label
-                >E-mail <input v-model="email.email" type="email" required
-            /></label>
-            <p v-if="email.errors.email">{{ email.errors.email }}</p>
-            <button :disabled="email.processing">Enviar código</button>
+            <AuthInput
+                id="email"
+                label="E-mail"
+                v-model="email.email"
+                type="email"
+                autocomplete="email"
+                :error="email.errors.email"
+                required
+            />
+            <AppButton
+                type="submit"
+                :variant="sent ? 'secondary' : 'primary'"
+                :loading="email.processing"
+                >Enviar código</AppButton
+            >
         </form>
-        <div v-if="sent">
-            <p>Se houver uma conta elegível, enviaremos um código.</p>
-            <form @submit.prevent="code.post('/exclusao-de-conta/confirmar')">
-                <label
-                    >Código
-                    <input
-                        v-model="code.code"
-                        inputmode="numeric"
-                        maxlength="6"
-                        required
-                /></label>
-                <p v-if="code.errors.code">{{ code.errors.code }}</p>
-                <button :disabled="code.processing">
-                    Confirmar solicitação
-                </button>
-            </form>
-        </div>
-        <a href="/login">Voltar ao login</a>
-    </main>
+        <form
+            v-if="sent"
+            @submit.prevent="code.post('/exclusao-de-conta/confirmar')"
+        >
+            <p role="status">
+                Se houver uma conta elegível, enviaremos um código de seis
+                dígitos para o e-mail informado. Ele expira em 10 minutos.
+            </p>
+            <AuthInput
+                id="code"
+                label="Código"
+                v-model="code.code"
+                inputmode="numeric"
+                autocomplete="one-time-code"
+                maxlength="6"
+                :error="code.errors.code"
+                required
+            />
+            <AppButton type="submit" variant="danger" :loading="code.processing"
+                >Confirmar solicitação</AppButton
+            >
+        </form>
+        <p class="auth-prompt"><a href="/login">Voltar ao login</a></p>
+    </AuthCard>
 </template>
+
 <style scoped>
-.card {
-    max-width: 500px;
-    margin: 10vh auto;
-    padding: 32px;
-    display: grid;
-    gap: 16px;
+.warning {
+    padding: 12px;
+    border-radius: var(--radius);
+    background: var(--warning-soft);
+    color: var(--foreground);
 }
-form {
-    display: grid;
-    gap: var(--form-field-gap);
-}
-form label {
-    display: grid;
-    gap: var(--form-label-gap);
-}
-form > button {
-    margin-top: calc(var(--form-actions-space) - var(--form-field-gap));
-}
-form > p {
-    margin: 0;
-}
-input,
-button {
-    padding: 10px;
-    border: 1px solid;
-    border-radius: 6px;
+.warning strong {
+    color: var(--warning);
 }
 </style>

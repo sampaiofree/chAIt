@@ -189,12 +189,15 @@
     font-size: 13px;
 }
 .leads-row-action > a {
+    min-height: var(--control-height);
+    color: var(--link);
     display: inline-flex;
     align-items: center;
     gap: 6px;
 }
 .leads-row-action {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: flex-end;
     gap: 6px;
@@ -358,7 +361,7 @@
     }
     .leads-list-head,
     .leads-list-row {
-        grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 110px 100px;
+        grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 110px 180px;
         gap: 12px;
     }
 }

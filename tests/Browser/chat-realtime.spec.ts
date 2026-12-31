@@ -1323,6 +1323,27 @@ test('images load near the viewport with at most two concurrent requests', async
     expect(peak).toBeLessThanOrEqual(2);
 });
 
+test('expanded images close with Escape and return focus to the preview', async ({
+    page,
+}) => {
+    await setup(page, false, false, {
+        messages: [mediaMessage('preview')],
+        media: (route) =>
+            route.fulfill({ json: { data: { url: '/fixture-avatar.svg' } } }),
+    });
+    const preview = page.locator('.image-preview');
+    await preview.focus();
+    await preview.press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Imagem ampliada' });
+    await expect(dialog).toBeVisible();
+    await expect(
+        dialog.getByRole('button', { name: 'Fechar imagem' }),
+    ).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(preview).toBeFocused();
+});
+
 test('temporary media failures survive history refresh and allow a controlled manual retry', async ({
     page,
 }) => {

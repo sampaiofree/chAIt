@@ -79,12 +79,6 @@ p {
 .agency-page :deep(.form-field small) {
     color: var(--muted-foreground);
 }
-.agency-page :deep(.form-errors) {
-    color: var(--destructive);
-    font-size: 14px;
-    display: grid;
-    gap: 6px;
-}
 .agency-page :deep(.record) {
     display: flex;
     justify-content: space-between;
@@ -103,7 +97,7 @@ p {
     gap: 4px;
     overflow-wrap: anywhere;
 }
-.agency-page :deep(.record-info span) {
+.agency-page :deep(.record-info span:not(.app-status)) {
     color: var(--muted-foreground);
     font-size: 14px;
 }
@@ -115,10 +109,21 @@ p {
     font-size: 14px;
 }
 .agency-page :deep(a) {
-    color: var(--brand-strong);
+    color: var(--link);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.agency-page :deep(.record > a),
+.agency-page :deep(.pagination a) {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-height);
+    font-weight: 500;
 }
 .agency-page :deep(select) {
-    min-height: 40px;
+    width: 100%;
+    min-width: 0;
+    min-height: var(--control-height);
     border: 1px solid var(--input);
     border-radius: var(--radius);
     padding: 8px;

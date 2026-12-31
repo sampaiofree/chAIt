@@ -320,7 +320,9 @@ function search() {
                 <UsersRound :size="32" :stroke-width="1.5" />
                 <h2>Nenhum lead encontrado</h2>
                 <p>
-                    Altere a busca ou os filtros, ou cadastre um novo contato.
+                    Tente outra busca ou ajuste os filtros.<span v-if="canEdit">
+                        Você também pode cadastrar um novo contato.</span
+                    >
                 </p>
                 <AppButton
                     v-if="canEdit"

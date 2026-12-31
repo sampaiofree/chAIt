@@ -95,6 +95,7 @@ function save() {
                     class="grid gap-4 border-0 p-0"
                 >
                     <AgencyFormErrors :errors="form.errors" />
+                    <h2 class="font-semibold">Dados da agência</h2>
                     <label class="grid gap-2"
                         >Nome da agência<Input
                             v-model="form.name"
@@ -108,6 +109,9 @@ function save() {
                             required
                             maxlength="253"
                     /></label>
+                    <h2 class="border-t pt-4 font-semibold">
+                        Acesso do administrador
+                    </h2>
                     <label class="grid gap-2"
                         >Nome do administrador<Input
                             v-model="form.principal_name"
@@ -162,7 +166,14 @@ function save() {
                     ><span
                         >{{ agency.principal_name }} ·
                         {{ agency.principal_email }}</span
-                    ><span>{{ agency.workspaces_count }} workspace(s)</span>
+                    ><span
+                        >{{ agency.workspaces_count }}
+                        {{
+                            agency.workspaces_count === 1
+                                ? 'workspace'
+                                : 'workspaces'
+                        }}</span
+                    >
                 </div>
                 <Link
                     :href="`/admin/agencias/${agency.id}/editar`"

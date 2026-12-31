@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Head, Link, router } from '@inertiajs/vue3';
 import { ref } from 'vue';
+import AppStatus from '@/components/AppStatus.vue';
 import AgencyPage from '@/components/AgencyPage.vue';
 import AppButton from '@/components/AppButton.vue';
 import AppNotice from '@/components/AppNotice.vue';
@@ -65,10 +66,20 @@ async function create() {
                 <label class="grid gap-2"
                     >Nome do webhook<Input
                         v-model="name"
+                        :aria-invalid="Boolean(error)"
+                        :aria-describedby="
+                            error ? 'registration-name-error' : undefined
+                        "
                         required
                         maxlength="120"
                         placeholder="Ex.: Compras aprovadas"
                 /></label>
+                <small
+                    v-if="error"
+                    id="registration-name-error"
+                    class="form-error"
+                    >{{ error }}</small
+                >
                 <AppNotice v-if="error" variant="error">{{ error }}</AppNotice>
                 <AppButton type="submit" :loading="busy"
                     >Criar webhook</AppButton
@@ -83,7 +94,12 @@ async function create() {
             >
                 <div class="record-info">
                     <strong>{{ webhook.name }}</strong
-                    ><span>{{ registrationStates[webhook.status] }}</span>
+                    ><AppStatus
+                        :tone="
+                            webhook.status === 'active' ? 'success' : 'neutral'
+                        "
+                        >{{ registrationStates[webhook.status] }}</AppStatus
+                    >
                 </div>
                 <Link
                     :href="`/agencia/cadastros-automaticos/${webhook.id}`"
@@ -92,8 +108,8 @@ async function create() {
                 >
             </article>
             <p v-if="!webhooks.length">
-                Nenhum webhook de cadastro criado. Comece recebendo um exemplo
-                dos dados da sua plataforma.
+                Crie um webhook e envie um exemplo da sua plataforma para
+                configurar o cadastro automático.
             </p>
         </section>
     </AgencyPage>

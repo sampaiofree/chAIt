@@ -301,7 +301,9 @@ onBeforeUnmount(() => {
                     v-model="draft.name"
                     maxlength="120"
                     :aria-invalid="Boolean(errors.name)"
-                    aria-describedby="sequence-title-error"
+                    :aria-describedby="
+                        errors.name ? 'sequence-title-error' : undefined
+                    "
                 /><small
                     v-if="errors.name"
                     id="sequence-title-error"
@@ -313,7 +315,11 @@ onBeforeUnmount(() => {
                     id="sequence-timezone"
                     v-model="draft.timezone"
                     :aria-invalid="Boolean(errors.timezone)"
-                    aria-describedby="timezone-help"
+                    :aria-describedby="
+                        errors.timezone
+                            ? 'timezone-help timezone-error'
+                            : 'timezone-help'
+                    "
                     ><option
                         v-for="zone in timezones"
                         :key="zone"
@@ -322,8 +328,14 @@ onBeforeUnmount(() => {
                         {{ zone }}
                     </option></AppSelect
                 ><small id="timezone-help"
-                    >Datas específicas usam este fuso.
-                    {{ errors.timezone }}</small
+                    >Datas específicas usam este fuso.</small
+                >
+                <small
+                    v-if="errors.timezone"
+                    id="timezone-error"
+                    class="error"
+                    role="alert"
+                    >{{ errors.timezone }}</small
                 ></label
             >
             <label class="window-option" for="sequence-window">
@@ -332,7 +344,12 @@ onBeforeUnmount(() => {
                         id="sequence-window"
                         v-model="draft.only_within_24h"
                         type="checkbox"
-                        aria-describedby="sequence-window-help"
+                        :aria-invalid="Boolean(errors.only_within_24h)"
+                        :aria-describedby="
+                            errors.only_within_24h
+                                ? 'sequence-window-help sequence-window-error'
+                                : 'sequence-window-help'
+                        "
                     />
                     Disparar somente dentro da janela de 24h
                 </span>
@@ -342,9 +359,13 @@ onBeforeUnmount(() => {
                     etapa. Alterações valem após publicar, para novas
                     participações.</small
                 >
-                <small v-if="errors.only_within_24h" class="error">{{
-                    errors.only_within_24h
-                }}</small>
+                <small
+                    v-if="errors.only_within_24h"
+                    id="sequence-window-error"
+                    class="error"
+                    role="alert"
+                    >{{ errors.only_within_24h }}</small
+                >
             </label>
         </fieldset>
         <div class="flow-search">
@@ -353,11 +374,16 @@ onBeforeUnmount(() => {
                     id="sequence-flow-search"
                     v-model="flowSearch"
                     type="search"
+                    aria-describedby="flow-search-help"
                     placeholder="Nome do fluxo"
             /></label>
+            <small id="flow-search-help"
+                >A busca filtra as opções de todas as etapas e mantém os fluxos
+                já selecionados.</small
+            >
         </div>
         <p v-if="!flows.length" class="notice">
-            Publique um fluxo de conversa antes de configurar as etapas.
+            Ative um fluxo de conversa antes de configurar as etapas.
         </p>
         <p v-if="errors.steps" class="error" role="alert">{{ errors.steps }}</p>
         <ol class="timeline">
@@ -412,33 +438,69 @@ onBeforeUnmount(() => {
                                 :aria-invalid="
                                     Boolean(field(index, 'delay_seconds'))
                                 "
-                                :aria-describedby="`timing-${step.key}`" /></label
+                                :aria-describedby="
+                                    field(index, 'delay_seconds')
+                                        ? `delay-error-${step.key} timing-${step.key}`
+                                        : `timing-${step.key}`
+                                " /></label
                         ><label :for="`unit-${step.key}`"
                             >Unidade<AppSelect
                                 :id="`unit-${step.key}`"
                                 v-model="step.unit"
+                                :aria-invalid="
+                                    Boolean(field(index, 'delay_seconds'))
+                                "
+                                :aria-describedby="
+                                    field(index, 'delay_seconds')
+                                        ? `delay-error-${step.key} timing-${step.key}`
+                                        : `timing-${step.key}`
+                                "
                                 ><option :value="60">Minutos</option>
                                 <option :value="3600">Horas</option>
                                 <option :value="86400">Dias</option></AppSelect
                             ></label
                         >
+                        <small
+                            v-if="field(index, 'delay_seconds')"
+                            :id="`delay-error-${step.key}`"
+                            class="error"
+                            role="alert"
+                            >{{ field(index, 'delay_seconds') }}</small
+                        >
                     </div>
-                    <label v-else :for="`date-${step.key}`"
-                        >Data e hora<Input
+                    <div v-else class="form-field">
+                        <label :for="`date-${step.key}`">Data e hora</label>
+                        <Input
                             :id="`date-${step.key}`"
                             v-model="step.scheduled_at"
                             type="datetime-local"
                             :aria-invalid="
                                 Boolean(field(index, 'scheduled_at'))
                             "
-                            :aria-describedby="`timing-${step.key}`"
-                    /></label>
+                            :aria-describedby="
+                                field(index, 'scheduled_at')
+                                    ? `date-error-${step.key} timing-${step.key}`
+                                    : `timing-${step.key}`
+                            "
+                        />
+                        <small
+                            v-if="field(index, 'scheduled_at')"
+                            :id="`date-error-${step.key}`"
+                            class="error"
+                            role="alert"
+                            >{{ field(index, 'scheduled_at') }}</small
+                        >
+                    </div>
                     <label :for="`flow-${step.key}`"
                         >Fluxo publicado<AppSelect
                             :id="`flow-${step.key}`"
                             v-model="step.flow_id"
                             :aria-invalid="Boolean(field(index, 'flow_id'))"
-                            :aria-describedby="`flow-error-${step.key}`"
+                            :aria-describedby="
+                                field(index, 'flow_id')
+                                    ? `flow-error-${step.key}`
+                                    : undefined
+                            "
                             ><option :value="null">Selecionar fluxo</option>
                             <option
                                 v-if="
@@ -472,22 +534,25 @@ onBeforeUnmount(() => {
                         ></label
                     >
                 </fieldset>
-                <AppFieldHelp :id="`timing-${step.key}`" label="Ajuda">
-                    {{
-                        step.schedule_type === 'interval'
-                            ? 'A contagem começa após a conclusão do fluxo anterior e pausa enquanto houver atendimento/fluxo em andamento. Intervalos de 1 minuto a 365 dias.'
-                            : 'Se o contato estiver ocupado nesse horário, a etapa aguardará até estar disponível. Datas vencidas aguardam sua vez na sequência.'
-                    }}<span
-                        v-if="
-                            field(index, 'delay_seconds') ||
-                            field(index, 'scheduled_at')
-                        "
-                        class="error"
-                    >
+                <AppFieldHelp
+                    :id="`timing-${step.key}`"
+                    class="help"
+                    label="Quando a etapa começa?"
+                >
+                    <template v-if="step.schedule_type === 'interval'">
                         {{
-                            field(index, 'delay_seconds') ||
-                            field(index, 'scheduled_at')
-                        }}</span
+                            index === 0
+                                ? 'O intervalo começa quando o contato entra na sequência. Se já houver um fluxo em andamento, a contagem só começa quando ele terminar.'
+                                : 'O intervalo começa quando termina o fluxo da etapa anterior.'
+                        }}
+                        Durante outro fluxo ou atendimento humano, a contagem
+                        pausa e depois continua de onde parou. Use um intervalo
+                        de 1 minuto a 365 dias.
+                    </template>
+                    <template v-else
+                        >Se o contato estiver em atendimento ou em outro fluxo
+                        na data escolhida, a etapa aguarda a liberação do
+                        contato e respeita a ordem da sequência.</template
                     >
                 </AppFieldHelp>
             </li>
@@ -583,6 +648,8 @@ label {
 }
 .flow-search {
     max-width: 400px;
+    display: grid;
+    gap: var(--form-label-gap);
     margin-bottom: 24px;
 }
 .timeline {
@@ -620,6 +687,7 @@ label {
 }
 .stage-fields {
     display: grid;
+    align-items: start;
     grid-template-columns: 1fr 1fr;
     gap: var(--form-field-gap);
 }
@@ -628,8 +696,11 @@ label {
 }
 .interval {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: var(--form-field-gap);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--form-label-gap) var(--form-field-gap);
+}
+.interval .error {
+    grid-column: 1 / -1;
 }
 .help {
     margin-top: 16px;
@@ -637,6 +708,7 @@ label {
 }
 .error {
     color: var(--danger);
+    overflow-wrap: anywhere;
 }
 .notice {
     border: 1px solid var(--border);

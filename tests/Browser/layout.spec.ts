@@ -7,8 +7,8 @@ const thread = {
     last_message_at: '2026-10-13T15:00:00Z',
     unread_count: 0,
     unread_version: 0,
-    // The platform administrator is seeded first; the workspace admin is user 2.
-    assigned_to: { id: 2, name: 'Admin de teste' },
+    // The platform admin and two agency principals precede the workspace users in seed.php.
+    assigned_to: { id: 4, name: 'Admin de teste' },
     contact: {
         id: 1,
         display_name: 'Contato com nome longo para revisão do atendimento',
@@ -171,11 +171,13 @@ test('unassigned chat offers immediate reply while occupied chat requires explic
     await expect(page.locator('.composer-hint')).toContainText(
         'Ao enviar, você assume',
     );
+
     if (!(await page.locator('.profile-pane').isVisible())) {
         await page
             .getByRole('button', { name: 'Abrir perfil do contato' })
             .click();
     }
+
     await expect(
         page.getByRole('button', { name: 'Abrir atendimento' }),
     ).toBeVisible();
@@ -196,7 +198,7 @@ test('unassigned chat offers immediate reply while occupied chat requires explic
 
         const occupied = {
             ...thread,
-            assigned_to: { id: 3, name: 'Atendente de teste' },
+            assigned_to: { id: 5, name: 'Atendente de teste' },
         };
 
         return route.fulfill({
@@ -435,11 +437,13 @@ for (const width of [390, 1440]) {
         await page.route('**/flows/*/editor-state', (route) => {
             if (blockSave && route.request().method() === 'PUT') {
                 failedSaves++;
+
                 return route.fulfill({
                     status: 503,
                     json: { message: 'Falha de teste ao salvar.' },
                 });
             }
+
             return route.fallback();
         });
         await name.fill(`Rascunho alterado ${width}`);
@@ -472,6 +476,7 @@ test('bottom navigation fits compact screens and highlights destinations in both
     });
     const labels = ['Conversas', 'Leads', 'Fluxos', 'Automação', 'Ajustes'];
     await expect(navigation.getByRole('link')).toHaveText(labels);
+
     for (const theme of ['light', 'dark']) {
         await page.evaluate(
             (value) =>
@@ -481,6 +486,7 @@ test('bottom navigation fits compact screens and highlights destinations in both
                 ),
             theme,
         );
+
         for (const width of [320, 390, 768, 1023]) {
             await page.setViewportSize({ width, height: 844 });
             await expect(navigation).toBeInViewport({ ratio: 1 });
@@ -488,19 +494,25 @@ test('bottom navigation fits compact screens and highlights destinations in both
             const content = (await page.locator('.app-page').boundingBox())!;
             expect(bounds.y + bounds.height).toBe(844);
             expect(content.y + content.height).toBeLessThanOrEqual(bounds.y);
+
             for (const link of await navigation.getByRole('link').all()) {
                 const target = (await link.boundingBox())!;
                 expect(target.width).toBeGreaterThanOrEqual(44);
                 expect(target.height).toBeGreaterThanOrEqual(44);
             }
+
             await noOverflow(page);
-            if (width === 390)
+
+            if (width === 390) {
                 await page.screenshot({
                     path: testInfo.outputPath(`bottom-navigation-${theme}.png`),
                 });
+            }
         }
     }
+
     await page.setViewportSize({ width: 390, height: 844 });
+
     for (const label of [
         'Leads',
         'Fluxos',
@@ -514,6 +526,7 @@ test('bottom navigation fits compact screens and highlights destinations in both
         await expect(page).toHaveURL(new URL(href!, page.url()).href);
         await expect(link).toHaveAttribute('aria-current', 'page');
     }
+
     await page.setViewportSize({ width: 1024, height: 844 });
     await expect(navigation).toBeHidden();
     await expect(page.locator('.desktop-navigation')).toBeVisible();
@@ -551,6 +564,7 @@ test('mobile conversation hides navigation and restores the filtered list after 
     await filters.getByRole('button', { name: 'Aplicar filtros' }).click();
     const searched = page.waitForResponse((response) => {
         const url = new URL(response.url());
+
         return (
             url.pathname.endsWith('/conversations') &&
             url.searchParams.get('search') === 'Contato'
@@ -860,11 +874,13 @@ test('contact panel overlays when space is limited and mobile displays one pane 
     await login(page);
     await page.setViewportSize({ width: 1024, height: 900 });
     await page.getByRole('button', { name: 'Alternar menu principal' }).click();
+
     if (!(await page.locator('.profile-pane').isVisible())) {
         await page
             .getByRole('button', { name: 'Abrir perfil do contato' })
             .click();
     }
+
     await expect(page.locator('.profile-pane')).toBeVisible();
     await expect(page.locator('.chat-heading')).toContainText('Em atendimento');
     await expect(page.locator('.chat-heading')).toContainText('Admin de teste');
@@ -1063,6 +1079,7 @@ test('conversation filters apply together, clear, and discard unapplied edits', 
     const mine = segments.getByRole('button', { name: 'Meus', exact: true });
     const assignmentRequest = page.waitForRequest((request) => {
         const url = new URL(request.url());
+
         return (
             url.pathname.endsWith('/conversations') &&
             url.searchParams.get('assignment') === 'mine'
@@ -1097,6 +1114,14 @@ test('conversation search and filter button share a row across themes and widths
 
         for (const width of [320, 390, 1440]) {
             await page.setViewportSize({ width, height: 844 });
+            const back = page.getByRole('button', {
+                name: 'Voltar para conversas',
+            });
+
+            if (await back.isVisible()) {
+                await back.click();
+            }
+
             const search = (await page
                 .getByRole('textbox', { name: 'Buscar por nome ou telefone' })
                 .boundingBox())!;
@@ -1763,6 +1788,7 @@ for (const width of [390, 768, 1024, 1440]) {
         await page.setViewportSize({ width, height: 900 });
         await login(page);
         const release = await openPreviewFlow(page);
+
         try {
             await page
                 .getByRole('button', {
@@ -1794,11 +1820,13 @@ for (const width of [390, 768, 1024, 1440]) {
                     .boundingBox();
                 const canvas = await page.locator('.flow-canvas').boundingBox();
                 expect(panel!.width).toBeGreaterThanOrEqual(300);
+
                 if (width < 768) {
                     expect(panel!.width).toBeCloseTo(canvas!.width, 0);
                 } else if (width >= 1200) {
                     expect(panel!.x).toBeCloseTo(canvas!.x + canvas!.width, 0);
                 }
+
                 await page.screenshot({
                     animations: 'disabled',
                     path: testInfo.outputPath(
@@ -1860,16 +1888,16 @@ test('empty blocks and configured actions show useful summaries instead of descr
     await expect(page.locator('.flow-node.node-condition')).toContainText(
         'Adicione uma verificação.',
     );
+
     for (const label of ['Sim', 'Não']) {
         await expect(
-            page
-                .locator('.node-condition')
-                .getByRole('button', {
-                    name: `Adicionar bloco após ${label}`,
-                    exact: true,
-                }),
+            page.locator('.node-condition').getByRole('button', {
+                name: `Adicionar bloco após ${label}`,
+                exact: true,
+            }),
         ).toBeVisible();
     }
+
     await add('Ir para Fluxo');
     await expect(page.locator('.flow-node.node-jump_flow')).toContainText(
         'Escolha o fluxo de destino.',
