@@ -10,7 +10,18 @@ import {
     ref,
     watch,
 } from 'vue';
-import { Copy, Plus, Trash2, ArrowUp, ArrowDown } from '@lucide/vue';
+import {
+    Copy,
+    Plus,
+    Trash2,
+    ArrowUp,
+    ArrowDown,
+    ArrowRight,
+    ArrowLeft,
+    ListPlus,
+    Save,
+} from '@lucide/vue';
+import WebhookTagActions from '@/components/webhooks/WebhookTagActions.vue';
 import AppButton from '@/components/AppButton.vue';
 import SettingsLayout from '@/layouts/SettingsLayout.vue';
 import AppSelect from '@/components/AppSelect.vue';
@@ -385,7 +396,8 @@ onBeforeUnmount(() => {
             <Link
                 :href="`/workspaces/${workspace.id}/webhooks`"
                 class="back-link"
-                >Voltar aos Webhooks</Link
+                ><ArrowLeft :size="15" aria-hidden="true" /> Voltar aos
+                Webhooks</Link
             >
             <form @submit.prevent="save">
                 <header>
@@ -393,14 +405,24 @@ onBeforeUnmount(() => {
                         <h1>Configurar Webhook</h1>
                         <p>
                             {{ workspace.name }} · Estado atual:
-                            <strong>{{
-                                snapshot.status === 'active' ? 'Ativo' : 'Teste'
-                            }}</strong>
+                            <strong
+                                class="status"
+                                :class="{
+                                    active: snapshot.status === 'active',
+                                }"
+                                >{{
+                                    snapshot.status === 'active'
+                                        ? 'Ativo'
+                                        : 'Teste'
+                                }}</strong
+                            >
                         </p>
                     </div>
-                    <AppButton type="submit" :disabled="working">{{
-                        busy ? 'Aguarde…' : 'Salvar alterações'
-                    }}</AppButton>
+                    <AppButton type="submit" :disabled="working"
+                        ><Save :size="16" aria-hidden="true" />{{
+                            busy ? 'Aguarde…' : 'Salvar alterações'
+                        }}</AppButton
+                    >
                 </header>
                 <div class="header-fields">
                     <label
@@ -440,7 +462,7 @@ onBeforeUnmount(() => {
                     </p>
                 </AppNotice>
                 <fieldset :disabled="working">
-                    <section class="section">
+                    <section class="section service">
                         <label class="checkbox">
                             <input
                                 v-model="form.allowDuringHumanService"
@@ -451,9 +473,8 @@ onBeforeUnmount(() => {
                             Executar durante atendimento humano
                         </label>
                         <p id="human-service-help">
-                            Permite executar o fluxo vinculado a este webhook
-                            mesmo quando o contato estiver com um atendimento
-                            humano em aberto.
+                            O fluxo pode iniciar mesmo quando um atendente
+                            estiver conversando com o contato.
                         </p>
                         <span
                             v-if="errors.allow_during_human_service"
@@ -462,11 +483,11 @@ onBeforeUnmount(() => {
                         >
                     </section>
                     <section class="section">
-                        <h2>1. URL do Webhook</h2>
+                        <h2><span class="step">1</span> URL do Webhook</h2>
                         <p>
-                            Cole esta URL na plataforma externa. Qualquer pessoa
-                            com a URL pode enviar dados; compartilhe-a apenas
-                            com a integração.
+                            Cole esta URL na plataforma de origem e mantenha-a
+                            em sigilo. Qualquer pessoa com a URL pode enviar
+                            dados.
                         </p>
                         <div class="url-row">
                             <Input
@@ -479,11 +500,14 @@ onBeforeUnmount(() => {
                         </div>
                     </section>
                     <section class="section">
-                        <h2>2. Dados recebidos (Payload)</h2>
+                        <h2>
+                            <span class="step">2</span> Dados recebidos
+                            (Payload)
+                        </h2>
                         <p>
-                            Capture uma requisição real ou cole um objeto JSON
-                            com um contato. Arrays internos permitem selecionar
-                            índices fixos.
+                            Capture uma requisição da plataforma ou cole um JSON
+                            de exemplo com os dados de um contato. Para listas,
+                            escolha um item pela posição.
                         </p>
                         <div class="actions">
                             <AppButton variant="secondary" @click="capture"
@@ -509,6 +533,7 @@ onBeforeUnmount(() => {
                         <label
                             >JSON de exemplo<Textarea
                                 v-model="payload"
+                                class="font-mono"
                                 rows="8"
                                 placeholder='{"cliente":{"telefone":"5527999999999"}}'
                                 spellcheck="false"
@@ -532,7 +557,12 @@ onBeforeUnmount(() => {
                         </div>
                         <details v-if="sources.length">
                             <summary>
-                                {{ sources.length }} campos identificados
+                                {{ sources.length }}
+                                {{
+                                    sources.length === 1
+                                        ? 'campo identificado'
+                                        : 'campos identificados'
+                                }}
                             </summary>
                             <ul>
                                 <li v-for="source in sources" :key="source.key">
@@ -543,17 +573,32 @@ onBeforeUnmount(() => {
                         </details>
                         <div v-if="simulation" class="preview" role="status">
                             <strong>Simulado — sem alterações no CRM</strong>
-                            <p>
-                                {{
-                                    simulation.native_fields.length +
-                                    simulation.custom_fields.length
-                                }}
-                                campos opcionais válidos;
-                                {{ simulation.matched_rules.length }} regras
-                                atendidas;
-                                {{ Object.keys(simulation.tag_actions).length }}
-                                operações de tag.
-                            </p>
+                            <dl class="simulation-summary">
+                                <div>
+                                    <dt>Campos opcionais válidos</dt>
+                                    <dd>
+                                        {{
+                                            simulation.native_fields.length +
+                                            simulation.custom_fields.length
+                                        }}
+                                    </dd>
+                                </div>
+                                <div>
+                                    <dt>Regras atendidas</dt>
+                                    <dd>
+                                        {{ simulation.matched_rules.length }}
+                                    </dd>
+                                </div>
+                                <div>
+                                    <dt>Ações de tags</dt>
+                                    <dd>
+                                        {{
+                                            Object.keys(simulation.tag_actions)
+                                                .length
+                                        }}
+                                    </dd>
+                                </div>
+                            </dl>
                             <p v-if="simulation.flow_id">
                                 Fluxo selecionado:
                                 {{
@@ -567,23 +612,25 @@ onBeforeUnmount(() => {
                                 :key="warning.mapping"
                             >
                                 Mapeamento {{ warning.mapping + 1 }}: valor
-                                inválido ou incompatível; será preservado.
+                                inválido ou incompatível. O contato mantém o
+                                valor atual.
                             </p>
                         </div>
                     </section>
                     <section class="section">
-                        <h2>3. Campos do contato</h2>
+                        <h2><span class="step">3</span> Campos do contato</h2>
                         <p>
-                            Mapeie o Telefone WhatsApp para ativar. Envie DDI +
-                            número completo; não acrescentamos um país
-                            automaticamente. Valores opcionais ausentes ou
-                            vazios preservam o cadastro.
+                            Ligue cada campo recebido ao campo do contato que
+                            deseja preencher. Para ativar o Webhook, mapeie
+                            <strong>Telefone WhatsApp</strong> com o DDI e o
+                            número completo.
                         </p>
                         <p v-if="errors.mappings" class="form-error">
                             {{ errors.mappings }}
                         </p>
                         <p v-if="!form.mappings.length">
-                            Nenhum campo mapeado.
+                            Adicione o primeiro mapeamento para escolher a
+                            origem do telefone.
                         </p>
                         <div
                             v-for="(mapping, index) in form.mappings"
@@ -643,7 +690,13 @@ onBeforeUnmount(() => {
                                     "
                                     >Origem ausente no exemplo atual.</small
                                 ></label
-                            ><label :for="`target-${index}`"
+                            >
+                            <ArrowRight
+                                class="mapping-arrow"
+                                :size="16"
+                                aria-hidden="true"
+                            />
+                            <label :for="`target-${index}`"
                                 >Destino {{ index + 1
                                 }}<AppSelect
                                     :id="`target-${index}`"
@@ -686,43 +739,50 @@ onBeforeUnmount(() => {
                                 ><Trash2 :size="18"
                             /></AppButton>
                         </div>
-                        <div class="actions">
-                            <AppButton variant="secondary" @click="addMapping"
-                                ><Plus :size="16" />Adicionar
-                                mapeamento</AppButton
-                            ><AppButton
-                                variant="ghost"
+                        <div class="actions mapping-actions">
+                            <AppButton variant="secondary" @click="addMapping">
+                                <Plus :size="16" aria-hidden="true" />Adicionar
+                                mapeamento
+                            </AppButton>
+                            <AppButton
+                                variant="secondary"
+                                class="create-field"
                                 @click="fieldOpen = true"
-                                >Criar campo personalizado</AppButton
                             >
+                                <ListPlus :size="16" aria-hidden="true" />Criar
+                                campo personalizado
+                            </AppButton>
                         </div>
+                        <small v-if="form.mappings.length">
+                            Se um campo opcional vier vazio ou não for enviado,
+                            o contato mantém o valor atual.
+                        </small>
                     </section>
                     <section class="section">
-                        <h2>4. Tags e condições</h2>
+                        <h2><span class="step">4</span> Tags e condições</h2>
                         <p>
-                            As regras são executadas de cima para baixo. Uma
-                            condição lê o evento atual; igualdade diferencia
-                            maiúsculas e tipos. O primeiro fluxo correspondente
-                            será iniciado.
+                            As regras são avaliadas de cima para baixo. Só o
+                            primeiro fluxo que atender às condições será
+                            iniciado.
                         </p>
                         <AppNotice v-if="conflicts.length" variant="warning">
                             Ações opostas para {{ conflicts.join(', ') }}.
                             Quando ambas ocorrerem, a última regra prevalece.
                         </AppNotice>
-                        <p v-if="!tags.length">
-                            Cadastre tags em Configurações → Campos e tags para
-                            selecioná-las aqui.
-                        </p>
                         <p v-if="!form.rules.length">
-                            Nenhuma regra configurada.
+                            Adicione uma regra para alterar tags ou iniciar um
+                            fluxo.
                         </p>
                         <article
                             v-for="(rule, index) in form.rules"
                             :key="index"
                             class="rule"
+                            :aria-labelledby="`rule-${index}`"
                         >
                             <div class="rule-header">
-                                <h3>Regra {{ index + 1 }}</h3>
+                                <h3 :id="`rule-${index}`">
+                                    Regra {{ index + 1 }}
+                                </h3>
                                 <div class="actions">
                                     <AppButton
                                         variant="ghost"
@@ -749,178 +809,133 @@ onBeforeUnmount(() => {
                                     /></AppButton>
                                 </div>
                             </div>
-                            <label class="checkbox"
-                                ><input
-                                    v-model="rule.always"
-                                    type="checkbox"
-                                />Executar sempre</label
-                            >
-                            <div v-if="!rule.always" class="condition">
-                                <label
-                                    >SE — Campo do payload<AppSelect
-                                        v-model="rule.source"
-                                        aria-label="SE — Campo do payload"
-                                        ><option value="">
-                                            Selecione um campo
-                                        </option>
-                                        <option
+                            <div class="rule-condition">
+                                <h4>Quando executar</h4>
+                                <label class="checkbox"
+                                    ><input
+                                        v-model="rule.always"
+                                        type="checkbox"
+                                    />Executar sempre</label
+                                >
+                                <small v-if="rule.always"
+                                    >Desmarque para definir uma condição com os
+                                    dados recebidos.</small
+                                >
+                                <div v-else class="condition">
+                                    <label
+                                        >Campo recebido<AppSelect
+                                            v-model="rule.source"
+                                            aria-label="Campo recebido"
+                                            ><option value="">
+                                                Selecione um campo
+                                            </option>
+                                            <option
+                                                v-if="
+                                                    rule.source &&
+                                                    !sources.some(
+                                                        (s) =>
+                                                            s.key ===
+                                                            rule.source,
+                                                    )
+                                                "
+                                                :value="rule.source"
+                                            >
+                                                Origem ausente no exemplo
+                                            </option>
+                                            <option
+                                                v-for="source in sources"
+                                                :key="source.key"
+                                                :value="source.key"
+                                            >
+                                                {{ source.label }}
+                                            </option></AppSelect
+                                        ><span
                                             v-if="
-                                                rule.source &&
-                                                !sources.some(
-                                                    (s) =>
-                                                        s.key === rule.source,
-                                                )
+                                                errors[
+                                                    `tag_rules.${index}.condition.source_path`
+                                                ]
                                             "
-                                            :value="rule.source"
-                                        >
-                                            Origem ausente no exemplo
-                                        </option>
-                                        <option
-                                            v-for="source in sources"
-                                            :key="source.key"
-                                            :value="source.key"
-                                        >
-                                            {{ source.label }}
-                                        </option></AppSelect
-                                    ><span
-                                        v-if="
-                                            errors[
-                                                `tag_rules.${index}.condition.source_path`
-                                            ]
-                                        "
-                                        class="form-error"
-                                        >{{
-                                            errors[
-                                                `tag_rules.${index}.condition.source_path`
-                                            ]
-                                        }}</span
-                                    ></label
-                                ><span class="operator">é igual a</span
-                                ><label
-                                    >Tipo do valor<AppSelect
-                                        v-model="rule.valueType"
-                                        @change="
-                                            rule.expected =
-                                                rule.valueType === 'boolean'
-                                                    ? 'true'
-                                                    : ''
-                                        "
-                                        ><option value="string">Texto</option>
-                                        <option value="number">Número</option>
-                                        <option value="boolean">
-                                            Booleano
-                                        </option></AppSelect
-                                    ></label
-                                ><label
-                                    >Valor esperado<AppSelect
-                                        v-if="rule.valueType === 'boolean'"
-                                        v-model="rule.expected"
-                                        ><option value="true">true</option>
-                                        <option value="false">
-                                            false
-                                        </option></AppSelect
-                                    ><Input
-                                        v-else
-                                        v-model="rule.expected"
-                                        :type="
-                                            rule.valueType === 'number'
-                                                ? 'number'
-                                                : 'text'
-                                        "
-                                        step="any"
-                                    /><span
-                                        v-if="
-                                            errors[
-                                                `tag_rules.${index}.condition.value`
-                                            ]
-                                        "
-                                        class="form-error"
-                                        >{{
-                                            errors[
-                                                `tag_rules.${index}.condition.value`
-                                            ]
-                                        }}</span
-                                    ></label
+                                            class="form-error"
+                                            >{{
+                                                errors[
+                                                    `tag_rules.${index}.condition.source_path`
+                                                ]
+                                            }}</span
+                                        ></label
+                                    ><span class="operator">é igual a</span
+                                    ><label
+                                        >Tipo do valor<AppSelect
+                                            v-model="rule.valueType"
+                                            @change="
+                                                rule.expected =
+                                                    rule.valueType === 'boolean'
+                                                        ? 'true'
+                                                        : ''
+                                            "
+                                            ><option value="string">
+                                                Texto
+                                            </option>
+                                            <option value="number">
+                                                Número
+                                            </option>
+                                            <option value="boolean">
+                                                Booleano
+                                            </option></AppSelect
+                                        ></label
+                                    ><label
+                                        >Valor esperado<AppSelect
+                                            v-if="rule.valueType === 'boolean'"
+                                            v-model="rule.expected"
+                                            ><option value="true">true</option>
+                                            <option value="false">
+                                                false
+                                            </option></AppSelect
+                                        ><Input
+                                            v-else
+                                            v-model="rule.expected"
+                                            :type="
+                                                rule.valueType === 'number'
+                                                    ? 'number'
+                                                    : 'text'
+                                            "
+                                            step="any"
+                                        /><span
+                                            v-if="
+                                                errors[
+                                                    `tag_rules.${index}.condition.value`
+                                                ]
+                                            "
+                                            class="form-error"
+                                            >{{
+                                                errors[
+                                                    `tag_rules.${index}.condition.value`
+                                                ]
+                                            }}</span
+                                        ></label
+                                    >
+                                </div>
+                                <small v-if="!rule.always"
+                                    >A comparação diferencia maiúsculas de
+                                    minúsculas e considera o tipo do
+                                    valor.</small
                                 >
                             </div>
-                            <h4>ENTÃO</h4>
-                            <label
-                                >Executar fluxo<AppSelect
-                                    v-model="rule.flowId"
-                                    aria-label="Executar fluxo"
+                            <h4>Ações da regra</h4>
+                            <div class="rule-actions">
+                                <WebhookTagActions
+                                    v-model:add="rule.add"
+                                    v-model:remove="rule.remove"
+                                    :tags="tags"
+                                    :disabled="working"
                                 >
-                                    <option value="">Nenhum fluxo</option>
-                                    <option
-                                        v-if="
-                                            rule.flowId &&
-                                            !flows.some(
-                                                (flow) =>
-                                                    String(flow.id) ===
-                                                    rule.flowId,
-                                            )
-                                        "
-                                        :value="rule.flowId"
-                                        disabled
-                                    >
-                                        {{
-                                            inactive_flows.find(
-                                                (f) =>
-                                                    String(f.id) ===
-                                                    rule.flowId,
-                                            )?.name || 'Fluxo indisponível'
-                                        }}
-                                        (inativo)
-                                    </option>
-                                    <option
-                                        v-for="flow in flows"
-                                        :key="flow.id"
-                                        :value="String(flow.id)"
-                                    >
-                                        {{ flow.name }}
-                                    </option> </AppSelect
-                                ><span
-                                    v-if="errors[`tag_rules.${index}.flow_id`]"
-                                    class="form-error"
-                                    >{{
-                                        errors[`tag_rules.${index}.flow_id`]
-                                    }}</span
-                                ></label
-                            >
-                            <div class="tag-actions">
-                                <label
-                                    >Adicionar tags<AppSelect
-                                        v-model="rule.add"
-                                        aria-label="Adicionar tags"
-                                        multiple
-                                        size="3"
-                                        ><option
-                                            v-for="tag in tags"
-                                            :key="tag.id"
-                                            :value="tag.id"
-                                        >
-                                            {{ tag.name }}
-                                        </option></AppSelect
-                                    ><span
+                                    <span
                                         v-if="errors[`tag_rules.${index}.add`]"
                                         class="form-error"
                                         >{{
                                             errors[`tag_rules.${index}.add`]
                                         }}</span
-                                    ></label
-                                ><label
-                                    >Remover tags<AppSelect
-                                        v-model="rule.remove"
-                                        aria-label="Remover tags"
-                                        multiple
-                                        size="3"
-                                        ><option
-                                            v-for="tag in tags"
-                                            :key="tag.id"
-                                            :value="tag.id"
-                                        >
-                                            {{ tag.name }}
-                                        </option></AppSelect
-                                    ><span
+                                    >
+                                    <span
                                         v-if="
                                             errors[`tag_rules.${index}.remove`]
                                         "
@@ -928,13 +943,53 @@ onBeforeUnmount(() => {
                                         >{{
                                             errors[`tag_rules.${index}.remove`]
                                         }}</span
+                                    >
+                                </WebhookTagActions>
+                                <label
+                                    >Executar fluxo<AppSelect
+                                        v-model="rule.flowId"
+                                        aria-label="Executar fluxo"
+                                    >
+                                        <option value="">Nenhum fluxo</option>
+                                        <option
+                                            v-if="
+                                                rule.flowId &&
+                                                !flows.some(
+                                                    (flow) =>
+                                                        String(flow.id) ===
+                                                        rule.flowId,
+                                                )
+                                            "
+                                            :value="rule.flowId"
+                                            disabled
+                                        >
+                                            {{
+                                                inactive_flows.find(
+                                                    (f) =>
+                                                        String(f.id) ===
+                                                        rule.flowId,
+                                                )?.name || 'Fluxo indisponível'
+                                            }}
+                                            (inativo)
+                                        </option>
+                                        <option
+                                            v-for="flow in flows"
+                                            :key="flow.id"
+                                            :value="String(flow.id)"
+                                        >
+                                            {{ flow.name }}
+                                        </option> </AppSelect
+                                    ><span
+                                        v-if="
+                                            errors[`tag_rules.${index}.flow_id`]
+                                        "
+                                        class="form-error"
+                                        >{{
+                                            errors[`tag_rules.${index}.flow_id`]
+                                        }}</span
                                     ></label
                                 >
                             </div>
-                            <small
-                                >Selecione várias tags usando Ctrl ou Command;
-                                no celular, use o seletor do sistema.</small
-                            >
                         </article>
                         <AppButton variant="secondary" @click="addRule"
                             ><Plus :size="16" />Adicionar regra</AppButton
@@ -1007,7 +1062,10 @@ onBeforeUnmount(() => {
                         >
                             {{ fieldForm.errors.name }}
                         </p>
-                        <small>Tipo: texto.</small>
+                        <small
+                            >O novo campo será do tipo texto. Depois de criá-lo,
+                            selecione-o em Destino.</small
+                        >
                     </div>
                     <div class="form-actions">
                         <AppButton
@@ -1034,7 +1092,9 @@ onBeforeUnmount(() => {
     min-width: 0;
 }
 .back-link {
-    display: inline-block;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     font-size: 13px;
     color: var(--muted-foreground);
     margin-bottom: 16px;
@@ -1056,10 +1116,37 @@ h1 {
     font-weight: 600;
     margin-bottom: 8px;
 }
+.status {
+    display: inline-flex;
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    background: var(--warning-soft);
+    color: var(--warning);
+}
+.status.active {
+    background: var(--success-soft);
+    color: var(--success);
+}
 h2 {
+    display: flex;
+    align-items: center;
+    gap: 10px;
     font-size: 18px;
     font-weight: 600;
     margin-bottom: 8px;
+}
+.step {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    flex: none;
+    background: var(--accent);
+    color: var(--accent-foreground);
+    border-radius: 50%;
+    font-size: 14px;
 }
 h3,
 h4 {
@@ -1067,7 +1154,7 @@ h4 {
     font-size: 14px;
 }
 h4 {
-    margin: 20px 0 12px;
+    margin-bottom: 12px;
 }
 p,
 small {
@@ -1076,17 +1163,16 @@ small {
     line-height: 1.6;
     overflow-wrap: anywhere;
 }
-small,
-.help {
+small {
     font-size: 12px;
 }
 .header-fields {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: var(--form-field-gap);
-    margin-bottom: 24px;
 }
 label {
+    font-weight: 500;
     display: grid;
     gap: var(--form-label-gap);
     font-size: 13px;
@@ -1107,6 +1193,10 @@ fieldset {
 .section > p {
     margin-bottom: 16px;
 }
+.section.service > p {
+    margin: 4px 0 0 26px;
+    font-size: 13px;
+}
 .url-row,
 .actions {
     display: flex;
@@ -1123,10 +1213,26 @@ fieldset {
 }
 .mapping {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
     align-items: start;
     gap: 12px;
     margin: 16px 0;
+}
+.mapping-arrow {
+    margin-top: calc(28px + var(--control-height) / 2 - 8px);
+    color: var(--muted-foreground);
+}
+.mapping-actions {
+    margin-bottom: 8px;
+}
+.create-field {
+    color: var(--link);
+    background: var(--accent);
+    border-color: color-mix(in srgb, var(--link) 45%, transparent);
+}
+.create-field:hover {
+    border-color: var(--link);
+    background: color-mix(in srgb, var(--link) 10%, var(--accent));
 }
 .mapping > button {
     margin-top: 26px;
@@ -1138,7 +1244,19 @@ fieldset {
     margin: 16px 0;
 }
 .rule-header {
-    margin-bottom: 12px;
+    background: var(--muted);
+    border-radius: var(--radius) var(--radius) 0 0;
+    margin: -20px -20px 16px;
+    padding: 6px 8px 6px 20px;
+}
+.rule-condition {
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 16px;
+    margin-bottom: 16px;
+}
+.rule-condition small {
+    display: block;
+    margin-top: 8px;
 }
 .rule-header .actions {
     margin: 0;
@@ -1151,6 +1269,7 @@ fieldset {
 .checkbox input {
     width: 18px;
     height: 18px;
+    accent-color: var(--primary);
 }
 .condition {
     display: grid;
@@ -1159,20 +1278,14 @@ fieldset {
     margin-top: 16px;
 }
 .operator {
-    align-self: center;
+    margin-top: 28px;
+    line-height: var(--control-height);
     font-size: 13px;
 }
-.tag-actions {
+.rule-actions {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 16px;
-    margin-bottom: 12px;
-}
-.tag-actions :deep(select) {
-    background-image: none;
-}
-.tag-actions :deep(svg) {
-    display: none;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--form-field-gap);
 }
 details {
     margin-top: 16px;
@@ -1194,22 +1307,28 @@ li {
 code {
     white-space: pre-wrap;
 }
-.preview,
-.notice {
+.preview {
     padding: 16px;
     border-radius: var(--radius);
     background: var(--secondary);
     margin-top: 16px;
     font-size: 14px;
 }
-.error-summary,
-.warning {
-    padding: 16px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    margin: 16px 0;
+.simulation-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 24px;
+    margin-top: 8px;
 }
-.error-summary p,
+.simulation-summary > div {
+    display: flex;
+    gap: 8px;
+    color: var(--text-secondary);
+}
+.simulation-summary dd {
+    font-weight: 600;
+    color: var(--foreground);
+}
 .form-error {
     color: var(--danger);
 }
@@ -1236,26 +1355,40 @@ code {
         padding: 0;
     }
     .header-fields,
+    .rule-actions,
     .condition {
         grid-template-columns: minmax(0, 1fr);
     }
     .operator {
         margin: 0;
+        line-height: 1.5;
     }
 }
 @media (max-width: 640px) {
     .mapping {
         grid-template-columns: minmax(0, 1fr) auto;
     }
-    .mapping label {
-        grid-column: 1;
+    .mapping-arrow {
+        display: none;
+    }
+    .mapping label:last-of-type {
+        grid-column: 1 / -1;
+    }
+    .mapping + .mapping {
+        border-top: 1px solid var(--border);
+        padding-top: 16px;
     }
     .mapping > button {
         grid-column: 2;
         grid-row: 1;
     }
-    .tag-actions {
-        grid-template-columns: minmax(0, 1fr);
+    .section > .actions > button,
+    .section > button,
+    header > button,
+    .url-row > button {
+        width: 100%;
+        white-space: normal;
+        height: auto;
     }
     .url-row > input {
         min-width: 0;
@@ -1263,6 +1396,14 @@ code {
     }
     .rule {
         padding: 16px;
+    }
+    .rule-header {
+        margin: -16px -16px 16px;
+        padding-left: 16px;
+        gap: 4px;
+    }
+    .rule-header .actions {
+        gap: 0;
     }
 }
 </style>

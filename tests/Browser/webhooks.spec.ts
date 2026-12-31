@@ -92,6 +92,23 @@ async function configure(page: Page) {
         .getByRole('combobox', { name: 'Origem 2', exact: true })
         .selectOption(JSON.stringify(['compradores', 0, 'nome']));
 }
+async function chooseTag(
+    page: Page,
+    action: 'Adicionar' | 'Remover',
+    rule = 1,
+) {
+    await page
+        .getByRole('article', { name: `Regra ${rule}`, exact: true })
+        .getByRole('button', { name: 'Adicionar ou remover tags' })
+        .click();
+    const dialog = page.getByRole('dialog', {
+        name: 'Adicionar ou remover tags',
+    });
+    await dialog
+        .getByRole('button', { name: `${action} tag Interesse IA` })
+        .click();
+    await dialog.getByRole('button', { name: 'Concluir' }).click();
+}
 async function noOverflow(page: Page) {
     expect(
         await page.evaluate(
@@ -115,12 +132,10 @@ test('configure simulate activate capture and preserve pending edits', async ({
         .click();
     await page.getByLabel('Executar sempre', { exact: true }).uncheck();
     await page
-        .getByRole('combobox', { name: 'SE — Campo do payload', exact: true })
+        .getByRole('combobox', { name: 'Campo recebido', exact: true })
         .selectOption(JSON.stringify(['compra', 'status']));
     await page.getByLabel('Valor esperado', { exact: true }).fill('approved');
-    await page
-        .getByRole('listbox', { name: 'Adicionar tags', exact: true })
-        .selectOption({ label: 'Interesse IA' });
+    await chooseTag(page, 'Adicionar');
     await page
         .getByRole('button', { name: 'Simular sem alterar dados', exact: true })
         .click();
@@ -152,9 +167,9 @@ test('configure simulate activate capture and preserve pending edits', async ({
     await page
         .getByRole('button', { name: 'Salvar alterações', exact: true })
         .click();
-    await expect(page.getByRole('status').first()).toHaveText(
-        'Configuração salva.',
-    );
+    await expect(
+        page.getByRole('region', { name: 'Notificações' }).getByRole('status'),
+    ).toHaveText('Configuração salva.');
     await page.reload();
     await expect(
         page.getByText('Estado atual:', { exact: false }),
@@ -239,14 +254,14 @@ test('activation and payload errors keep values next to the affected fields', as
     await page
         .getByRole('button', { name: 'Salvar alterações', exact: true })
         .click();
-    await expect(page.locator('.error-summary')).toContainText(
+    await expect(page.getByRole('alert')).toContainText(
         'Mapeie o Telefone WhatsApp',
     );
     await page.getByLabel('JSON de exemplo').fill('{oops');
     await page
         .getByRole('button', { name: 'Identificar campos', exact: true })
         .click();
-    await expect(page.locator('.error-summary')).toContainText('JSON inválido');
+    await expect(page.getByRole('alert')).toContainText('JSON inválido');
     await expect(page.getByLabel('JSON de exemplo')).toHaveValue('{oops');
     await configure(page);
     await page
@@ -264,19 +279,14 @@ test('activation and payload errors keep values next to the affected fields', as
     await page
         .getByRole('button', { name: 'Adicionar regra', exact: true })
         .click();
-    await page
-        .getByRole('listbox', { name: 'Adicionar tags', exact: true })
-        .selectOption({ label: 'Interesse IA' });
+    await chooseTag(page, 'Adicionar');
     await page
         .getByRole('button', { name: 'Adicionar regra', exact: true })
         .click();
-    await page
-        .getByRole('listbox', { name: 'Remover tags', exact: true })
-        .nth(1)
-        .selectOption({ label: 'Interesse IA' });
-    await expect(page.locator('.warning')).toContainText(
-        'a última regra prevalece',
-    );
+    await chooseTag(page, 'Remover', 2);
+    await expect(
+        page.getByRole('status').filter({ hasText: 'Ações opostas' }),
+    ).toContainText('a última regra prevalece');
 });
 
 test('test capture is automatic and does not replace unsaved JSON or mappings', async ({
@@ -317,6 +327,74 @@ test('test capture is automatic and does not replace unsaved JSON or mappings', 
     ).toHaveValue('["phone"]');
 });
 
+test('tag actions can be switched, combined, saved and undone on mobile', async ({
+    page,
+}, testInfo) => {
+    await login(page);
+    await create(page, 'Seleção de tags');
+    await page.reload();
+    const token = await page
+        .locator('meta[name="csrf-token"]')
+        .getAttribute('content');
+    const response = await page.request.post(
+        page.url().replace(/webhooks\/\d+$/, 'flow-tags'),
+        {
+            headers: { 'X-CSRF-TOKEN': token!, Accept: 'application/json' },
+            data: { name: 'Cliente' },
+        },
+    );
+    expect(response.ok()).toBe(true);
+    await page.reload();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('button', { name: 'Adicionar regra' }).click();
+    const trigger = page.getByRole('button', {
+        name: 'Adicionar ou remover tags',
+    });
+    await trigger.press('Enter');
+    const picker = page.getByRole('dialog', {
+        name: 'Adicionar ou remover tags',
+    });
+    const search = picker.getByRole('searchbox');
+    await expect(search).toBeFocused();
+    await search.fill('inexistente');
+    await expect(picker).toContainText('Nenhuma tag encontrada');
+    await search.fill('interesse');
+    const add = picker.getByRole('button', {
+        name: 'Adicionar tag Interesse IA',
+    });
+    const remove = picker.getByRole('button', {
+        name: 'Remover tag Interesse IA',
+    });
+    await add.click();
+    await expect(add).toHaveAttribute('aria-pressed', 'true');
+    await remove.click();
+    await expect(add).toHaveAttribute('aria-pressed', 'false');
+    await expect(remove).toHaveAttribute('aria-pressed', 'true');
+    await search.clear();
+    await picker.getByRole('button', { name: 'Adicionar tag Cliente' }).click();
+    await noOverflow(page);
+    await page.screenshot({
+        path: testInfo.outputPath('tag-picker-mobile.png'),
+    });
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    await page.getByRole('button', { name: 'Salvar alterações' }).click();
+    await expect(page.getByRole('status')).toHaveText('Configuração salva.');
+    await page.reload();
+    const undoAdd = page.getByRole('button', {
+        name: 'Desfazer adição da tag Cliente',
+    });
+    const undoRemove = page.getByRole('button', {
+        name: 'Desfazer remoção da tag Interesse IA',
+    });
+    await expect(undoAdd).toBeVisible();
+    await expect(undoRemove).toBeVisible();
+    await undoRemove.click();
+    await expect(undoRemove).toHaveCount(0);
+    await expect(undoAdd).toBeVisible();
+    await expect(trigger).toBeFocused();
+});
+
 test('webhook configuration respects themes viewports keyboard and modal behavior', async ({
     page,
 }, testInfo) => {
@@ -329,9 +407,17 @@ test('webhook configuration respects themes viewports keyboard and modal behavio
     await page
         .getByRole('button', { name: 'Adicionar regra', exact: true })
         .click();
-    await page
-        .getByRole('listbox', { name: 'Adicionar tags', exact: true })
-        .selectOption({ label: 'Interesse IA' });
+    await chooseTag(page, 'Adicionar');
+
+    const closeNotice = page.getByRole('button', {
+        name: 'Fechar notificação',
+    });
+
+    if (await closeNotice.isVisible()) {
+        await closeNotice.click();
+    }
+
+    await page.getByLabel('Executar sempre').uncheck();
 
     for (const theme of ['light', 'dark']) {
         await page.evaluate(
@@ -373,6 +459,7 @@ test('webhook configuration respects themes viewports keyboard and modal behavio
                     `webhooks-${theme}-${width}-header.png`,
                 ),
                 fullPage: true,
+                animations: 'disabled',
             });
             await page
                 .locator('.app-page')
@@ -384,11 +471,17 @@ test('webhook configuration respects themes viewports keyboard and modal behavio
                     `webhooks-${theme}-${width}-tags.png`,
                 ),
                 fullPage: true,
+                animations: 'disabled',
             });
-            await page.locator('.section').nth(2).scrollIntoViewIfNeeded();
+            await page
+                .getByRole('heading', { name: /Campos do contato/ })
+                .evaluate((heading) =>
+                    heading.scrollIntoView({ block: 'start' }),
+                );
             await page.screenshot({
                 path: testInfo.outputPath(`webhooks-${theme}-${width}.png`),
                 fullPage: true,
+                animations: 'disabled',
             });
         }
     }
