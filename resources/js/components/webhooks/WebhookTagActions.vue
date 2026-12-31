@@ -10,20 +10,21 @@ import {
 import { computed, ref } from 'vue';
 import AppButton from '@/components/AppButton.vue';
 import { Input } from '@/components/ui/input';
+import { matchesQuery } from './search';
 
 const props = defineProps<{
     tags: { id: number; name: string; color: string }[];
     disabled: boolean;
 }>();
+const emit = defineEmits<{ create: [name: string] }>();
+const open = ref(false);
 const add = defineModel<number[]>('add', { required: true });
 const remove = defineModel<number[]>('remove', { required: true });
 const trigger = ref<HTMLButtonElement>();
 const search = ref('');
 const filtered = computed(() => {
-    const query = search.value.trim().toLocaleLowerCase();
-    return props.tags.filter((tag) =>
-        tag.name.toLocaleLowerCase().includes(query),
-    );
+    const matches = matchesQuery(search.value);
+    return props.tags.filter((tag) => matches(tag.name));
 });
 const actions = [
     {
@@ -52,6 +53,13 @@ const selected = computed(() => {
     );
 });
 
+function createFromSearch() {
+    const name = search.value.trim();
+    open.value = false;
+    trigger.value?.focus();
+    emit('create', name);
+}
+
 function toggle(id: number, key: 'add' | 'remove') {
     for (const action of actions) {
         const ids = action.ids;
@@ -66,8 +74,25 @@ function toggle(id: number, key: 'add' | 'remove') {
 
 <template>
     <div class="grid min-w-0 content-start gap-2 text-[13px]">
-        <span class="font-medium">Tags do contato</span>
-        <PopoverRoot v-if="tags.length" @update:open="search = ''">
+        <div
+            class="flex flex-wrap items-center justify-between gap-x-2 font-medium"
+        >
+            <span>Tags do contato</span>
+            <button
+                v-if="tags.length"
+                type="button"
+                :disabled="disabled"
+                class="-my-2 inline-flex items-center gap-1 rounded py-2 text-(--link) hover:underline"
+                @click="emit('create', '')"
+            >
+                <Plus :size="14" aria-hidden="true" />Criar tag
+            </button>
+        </div>
+        <PopoverRoot
+            v-if="tags.length"
+            v-model:open="open"
+            @update:open="search = ''"
+        >
             <PopoverTrigger as-child>
                 <button
                     ref="trigger"
@@ -93,7 +118,7 @@ function toggle(id: number, key: 'add' | 'remove') {
                     align="start"
                     :side-offset="6"
                     :collision-padding="16"
-                    class="z-50 grid max-h-(--reka-popover-content-available-height) w-[min(460px,calc(100vw-32px))] gap-2 overflow-auto rounded-xl border bg-popover p-3 text-popover-foreground shadow-lg"
+                    class="z-[120] grid max-h-(--reka-popover-content-available-height) w-[min(460px,calc(100vw-32px))] gap-2 overflow-auto rounded-xl border bg-popover p-3 text-popover-foreground shadow-lg"
                 >
                     <div class="relative">
                         <Search
@@ -153,12 +178,20 @@ function toggle(id: number, key: 'add' | 'remove') {
                             </div>
                         </li>
                     </ul>
-                    <p
+                    <div
                         v-if="!filtered.length"
-                        class="p-2 text-sm text-muted-foreground"
+                        class="grid justify-items-center gap-2 p-2 text-sm text-muted-foreground"
                     >
-                        Nenhuma tag encontrada.
-                    </p>
+                        <p>Nenhuma tag encontrada.</p>
+                        <AppButton
+                            variant="secondary"
+                            size="sm"
+                            :disabled="disabled"
+                            @click="createFromSearch"
+                        >
+                            <Plus :size="15" aria-hidden="true" />Criar tag
+                        </AppButton>
+                    </div>
                     <div
                         class="flex items-center justify-between gap-2 border-t pt-2"
                     >
@@ -182,9 +215,14 @@ function toggle(id: number, key: 'add' | 'remove') {
                 </PopoverContent>
             </PopoverPortal>
         </PopoverRoot>
-        <p v-else class="text-sm text-muted-foreground">
-            Cadastre tags em Configurações → Campos e tags.
-        </p>
+        <AppButton
+            v-else
+            variant="secondary"
+            :disabled="disabled"
+            @click="emit('create', '')"
+        >
+            <Plus :size="16" aria-hidden="true" />Criar primeira tag
+        </AppButton>
         <ul v-if="selected.length" class="flex flex-wrap gap-2">
             <li
                 v-for="{ id, name, action } in selected"

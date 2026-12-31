@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import AppNotice from '@/components/AppNotice.vue';
-import AppFieldHelp from '@/components/AppFieldHelp.vue';
+import WebhookSearchSelect from '@/components/webhooks/WebhookSearchSelect.vue';
+import { matchesQuery } from '@/components/webhooks/search';
+import type { WebhookOption } from '@/components/webhooks/search';
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
 import {
     computed,
+    nextTick,
     onBeforeUnmount,
     onMounted,
     reactive,
@@ -20,6 +23,12 @@ import {
     ArrowLeft,
     ListPlus,
     Save,
+    Search,
+    FlaskConical,
+    Radio,
+    ScanSearch,
+    CircleCheck,
+    CircleAlert,
 } from '@lucide/vue';
 import WebhookTagActions from '@/components/webhooks/WebhookTagActions.vue';
 import AppButton from '@/components/AppButton.vue';
@@ -94,11 +103,9 @@ const form = reactive({
 const saved = ref(JSON.stringify(form));
 const payload = ref(props.webhook.sample_payload || '');
 const payloadSaved = ref(payload.value);
-const dirty = computed(
-    () =>
-        JSON.stringify(form) !== saved.value ||
-        payload.value !== payloadSaved.value,
-);
+const settingsChanged = computed(() => JSON.stringify(form) !== saved.value);
+const exampleChanged = computed(() => payload.value !== payloadSaved.value);
+const dirty = computed(() => settingsChanged.value || exampleChanged.value);
 const busy = ref(false);
 const notice = ref('');
 const error = ref('');
@@ -115,12 +122,112 @@ const simulation = ref<{
 } | null>(null);
 const fieldOpen = ref(false);
 const fieldForm = useForm({ name: '' });
-const working = computed(() => busy.value || fieldForm.processing);
+const tagRule = ref<Rule | null>(null);
+const tagForm = useForm({ name: '', color: '#16a34a' });
+const working = computed(
+    () => busy.value || fieldForm.processing || tagForm.processing,
+);
+const steps = [
+    { id: 'url', name: 'URL' },
+    { id: 'payload', name: 'Dados recebidos' },
+    { id: 'mappings', name: 'Campos do contato' },
+    { id: 'rules', name: 'Tags e condições' },
+];
+const typeLabels: Record<string, string> = {
+    string: 'Texto',
+    number: 'Número',
+    boolean: 'Booleano',
+    null: 'Nulo',
+};
+const fieldQuery = ref('');
+const browsing = ref(false);
 const sources = computed(() =>
-    snapshot.value.payload_fields.map((f) => ({
-        ...f,
-        key: JSON.stringify(f.path),
+    snapshot.value.payload_fields.map((field) => ({
+        value: JSON.stringify(field.path),
+        label: field.label,
+        detail: typeLabels[field.type] ?? field.type,
+        type: field.type,
     })),
+);
+const sourceByKey = computed(
+    () => new Map(sources.value.map((source) => [source.value, source])),
+);
+const matchingSources = computed(() => {
+    const matches = matchesQuery(fieldQuery.value);
+    return sources.value.filter((source) => matches(source.label));
+});
+const targets = computed<WebhookOption[]>(() => [
+    {
+        value: 'native:phone',
+        label: 'Telefone WhatsApp',
+        detail: 'Obrigatório',
+    },
+    { value: 'native:display_name', label: 'Nome' },
+    { value: 'native:email', label: 'E-mail' },
+    { value: 'native:cpf', label: 'CPF' },
+    ...props.fields.map((field) => ({
+        value: 'custom:' + field.id,
+        label: field.name,
+        detail: 'Personalizado',
+    })),
+]);
+const flowOptions = computed(() =>
+    props.flows.map((flow) => ({ value: String(flow.id), label: flow.name })),
+);
+const phoneMapped = computed(() =>
+    form.mappings.some(
+        (mapping) =>
+            mapping.target === 'native:phone' &&
+            sourceByKey.value.has(mapping.source),
+    ),
+);
+const noSources =
+    'Identifique os campos de um exemplo no passo 2 para ver as opções.';
+function missingSource(key: string) {
+    if (!key || sourceByKey.value.has(key)) return;
+    const path: (string | number)[] = JSON.parse(key);
+    return path
+        .map((part, i) =>
+            typeof part === 'number' ? `[${part}]` : (i ? '.' : '') + part,
+        )
+        .join('');
+}
+function sourceHint(key: string) {
+    const missing = missingSource(key);
+    if (missing)
+        return `“${missing}” não aparece neste exemplo. Confira a origem ou use um exemplo mais completo.`;
+}
+function targetHint(mapping: Mapping, index: number) {
+    const other = form.mappings.findIndex((m) => m.target === mapping.target);
+    if (other < index)
+        return `Destino já usado no mapeamento ${other + 1}. Escolha outro campo.`;
+    if (!targets.value.some((option) => option.value === mapping.target))
+        return 'Este campo não está mais disponível. Escolha outro destino.';
+}
+function conditionHint(rule: Rule) {
+    const source = sourceByKey.value.get(rule.source);
+    if (source && source.type !== 'null' && source.type !== rule.valueType) {
+        return `No exemplo, este campo é do tipo ${source.detail}. Selecione o mesmo tipo para comparar.`;
+    }
+    return sourceHint(rule.source);
+}
+function goTo(id: string, block: ScrollLogicalPosition = 'start') {
+    const element = document.getElementById(id);
+    element?.focus({ preventScroll: true });
+    element?.scrollIntoView({ block });
+}
+function jumpToStep(event: Event) {
+    const select = event.target as HTMLSelectElement;
+    goTo(select.value);
+    select.value = '';
+}
+watch([form, payload], () => {
+    simulation.value = null;
+});
+const errorDetails = computed(() =>
+    [...new Set(Object.values(errors.value))].filter(
+        (message) => message !== error.value,
+    ),
 );
 const conflicts = computed(() => {
     const add = new Set(form.rules.flatMap((r) => r.add));
@@ -196,7 +303,14 @@ async function action(callback: () => Promise<void>) {
             e instanceof Error
                 ? e.message
                 : 'Não foi possível concluir a ação.';
-        if (e instanceof WebhookRequestError) errors.value = e.fields;
+        if (e instanceof WebhookRequestError) {
+            errors.value = e.fields;
+            await nextTick();
+            const first = document.querySelector<HTMLElement>(
+                '.webhook-editor form [aria-invalid="true"], .webhook-editor form .form-error',
+            );
+            first?.scrollIntoView({ block: 'center' });
+        }
     } finally {
         busy.value = false;
     }
@@ -210,7 +324,9 @@ function save() {
         );
         acceptSnapshot(result.data);
         saved.value = JSON.stringify(form);
-        notice.value = 'Configuração salva.';
+        notice.value = exampleChanged.value
+            ? 'Configuração salva. Para salvar o exemplo, clique em Identificar campos.'
+            : 'Configuração salva.';
     });
 }
 function importPayload() {
@@ -223,6 +339,7 @@ function importPayload() {
         payloadSaved.value = payload.value;
         acceptSnapshot(result.data);
         notice.value = 'Estrutura identificada.';
+        fieldQuery.value = '';
         simulation.value = null;
     });
 }
@@ -268,8 +385,8 @@ function simulate() {
             payload: payload.value,
         });
         simulation.value = result.data;
-        notice.value =
-            'Simulação concluída. Nenhum contato, tag ou fluxo foi alterado.';
+        await nextTick();
+        goTo('simulation');
     });
 }
 async function copy() {
@@ -280,13 +397,15 @@ async function copy() {
         error.value = 'Selecione a URL e copie manualmente.';
     }
 }
-function addMapping() {
+function addMapping(source = '') {
     form.mappings.push({
-        source: '',
+        source,
         target: form.mappings.some((m) => m.target === 'native:phone')
             ? 'native:display_name'
             : 'native:phone',
     });
+    const id = (source ? 'target-' : 'source-') + (form.mappings.length - 1);
+    nextTick(() => goTo(id, 'center'));
 }
 function addRule() {
     form.rules.push({
@@ -298,16 +417,39 @@ function addRule() {
         remove: [],
         flowId: '',
     });
+    nextTick(() => goTo(`rule-${form.rules.length - 1}`, 'center'));
 }
 function moveRule(index: number, offset: number) {
     const [rule] = form.rules.splice(index, 1);
     form.rules.splice(index + offset, 0, rule);
 }
-function sourceLabel(key: string) {
-    return (
-        sources.value.find((f) => f.key === key)?.label ||
-        'Origem ausente no exemplo'
-    );
+function openTag(rule: Rule, name: string) {
+    tagForm.defaults({ name, color: '#16a34a' });
+    tagForm.reset();
+    tagForm.clearErrors();
+    if (name.length > 100)
+        tagForm.setError('name', 'O nome deve ter até 100 caracteres.');
+    tagRule.value = rule;
+}
+function saveTag() {
+    const rule = tagRule.value;
+    const name = tagForm.name.trim();
+    if (working.value || !rule || !name) return;
+    tagForm.post(`/workspaces/${props.workspace.id}/tags`, {
+        preserveState: true,
+        preserveScroll: true,
+        onSuccess: () => {
+            tagRule.value = null;
+            const tag = props.tags.find((item) => item.name === name);
+            if (!tag) {
+                notice.value = 'Tag criada. Selecione-a em Tags do contato.';
+                return;
+            }
+            rule.add.push(tag.id);
+            notice.value =
+                'Tag criada e adicionada à regra. Salve o Webhook para aplicar a alteração.';
+        },
+    });
 }
 function saveField() {
     if (working.value) return;
@@ -318,7 +460,8 @@ function saveField() {
             fieldOpen.value = false;
             fieldForm.reset();
             fieldForm.clearErrors();
-            notice.value = 'Campo personalizado criado.';
+            notice.value =
+                'Campo criado. Pesquise pelo nome em Destino para usá-lo.';
         },
     });
 }
@@ -418,54 +561,109 @@ onBeforeUnmount(() => {
                             >
                         </p>
                     </div>
-                    <AppButton type="submit" :disabled="working"
-                        ><Save :size="16" aria-hidden="true" />{{
-                            busy ? 'Aguarde…' : 'Salvar alterações'
-                        }}</AppButton
-                    >
                 </header>
-                <div class="header-fields">
-                    <label
-                        >Nome do Webhook<Input
-                            v-model="form.name"
-                            required
-                            maxlength="120"
+                <div class="editor-toolbar">
+                    <nav aria-label="Etapas do Webhook" class="step-links">
+                        <button
+                            v-for="(step, index) in steps"
+                            :key="step.id"
+                            type="button"
+                            @click="goTo(step.id)"
+                        >
+                            <span>{{ index + 1 }}</span
+                            >{{ step.name }}
+                        </button>
+                    </nav>
+                    <div class="step-jump">
+                        <AppSelect
+                            model-value=""
+                            aria-label="Ir para etapa"
+                            @change="jumpToStep"
+                        >
+                            <option value="" disabled>Etapas</option>
+                            <option
+                                v-for="(step, index) in steps"
+                                :key="step.id"
+                                :value="step.id"
+                            >
+                                {{ index + 1 }}. {{ step.name }}
+                            </option>
+                        </AppSelect>
+                    </div>
+                    <div class="editor-commands">
+                        <AppButton
+                            variant="secondary"
+                            aria-label="Simular sem alterar dados"
+                            :disabled="working || !payload.trim()"
+                            @click="simulate"
+                        >
+                            <FlaskConical
+                                :size="16"
+                                aria-hidden="true"
+                            />Simular
+                        </AppButton>
+                        <AppButton
+                            type="submit"
+                            aria-label="Salvar alterações"
                             :disabled="working"
-                            :aria-invalid="Boolean(errors.name)"
-                            aria-describedby="webhook-name-error"
-                        /><span
-                            v-if="errors.name"
-                            id="webhook-name-error"
-                            class="form-error"
-                            >{{ errors.name }}</span
-                        ></label
-                    ><label
-                        >Estado ao salvar<AppSelect
-                            v-model="form.status"
-                            aria-label="Estado ao salvar"
-                            :disabled="working"
-                            ><option value="test">Teste</option>
-                            <option value="active">Ativo</option></AppSelect
-                        ><small
-                            >Em Teste, requisições não alteram contatos nem
-                            tags.</small
-                        ></label
-                    >
+                        >
+                            <Save :size="16" aria-hidden="true" />{{
+                                busy ? 'Aguarde…' : 'Salvar'
+                            }}<span
+                                v-if="settingsChanged"
+                                class="unsaved"
+                                title="Alterações não salvas"
+                            />
+                        </AppButton>
+                    </div>
+                    <div v-if="dirty" class="pending" aria-live="polite">
+                        <span v-if="settingsChanged"
+                            >Alterações não salvas</span
+                        >
+                        <button
+                            v-if="exampleChanged"
+                            type="button"
+                            @click="goTo('payload')"
+                        >
+                            Exemplo alterado · Identifique os campos
+                        </button>
+                    </div>
                 </div>
-                <AppNotice v-if="notice" :key="notice" variant="success">{{
-                    notice
-                }}</AppNotice>
-                <AppNotice v-if="error" :key="error" variant="error">
-                    <p>{{ error }}</p>
-                    <p v-for="(message, key) in errors" :key="key">
-                        {{ message }}
-                    </p>
-                </AppNotice>
-                <fieldset :disabled="working">
-                    <section class="section service">
+                <div class="section general">
+                    <div class="header-fields">
+                        <label
+                            >Nome do Webhook<Input
+                                v-model="form.name"
+                                required
+                                maxlength="120"
+                                :disabled="working"
+                                :aria-invalid="Boolean(errors.name)"
+                                aria-describedby="webhook-name-error"
+                            /><span
+                                v-if="errors.name"
+                                id="webhook-name-error"
+                                class="form-error"
+                                >{{ errors.name }}</span
+                            ></label
+                        ><label
+                            >Estado ao salvar<AppSelect
+                                v-model="form.status"
+                                aria-label="Estado ao salvar"
+                                :disabled="working"
+                                ><option value="test">Teste</option>
+                                <option value="active">Ativo</option></AppSelect
+                            ><small>{{
+                                form.status === 'active'
+                                    ? 'Ao salvar, novos eventos poderão atualizar contatos, alterar tags e iniciar fluxos.'
+                                    : 'Em Teste, os eventos só atualizam o exemplo. O CRM permanece igual.'
+                            }}</small></label
+                        >
+                    </div>
+                    <div class="service">
                         <label class="checkbox">
                             <input
                                 v-model="form.allowDuringHumanService"
+                                :disabled="working"
                                 type="checkbox"
                                 role="switch"
                                 aria-describedby="human-service-help"
@@ -481,8 +679,19 @@ onBeforeUnmount(() => {
                             class="form-error"
                             >{{ errors.allow_during_human_service }}</span
                         >
-                    </section>
-                    <section class="section">
+                    </div>
+                </div>
+                <AppNotice v-if="notice" :key="notice" variant="success">{{
+                    notice
+                }}</AppNotice>
+                <AppNotice v-if="error" :key="error" variant="error">
+                    <p>{{ error }}</p>
+                    <p v-for="message in errorDetails" :key="message">
+                        {{ message }}
+                    </p>
+                </AppNotice>
+                <fieldset :disabled="working">
+                    <section id="url" tabindex="-1" class="section">
                         <h2><span class="step">1</span> URL do Webhook</h2>
                         <p>
                             Cole esta URL na plataforma de origem e mantenha-a
@@ -499,63 +708,93 @@ onBeforeUnmount(() => {
                             >
                         </div>
                     </section>
-                    <section class="section">
+                    <section id="payload" tabindex="-1" class="section">
                         <h2>
                             <span class="step">2</span> Dados recebidos
                             (Payload)
                         </h2>
                         <p>
-                            Capture uma requisição da plataforma ou cole um JSON
-                            de exemplo com os dados de um contato. Para listas,
-                            escolha um item pela posição.
+                            Capture um evento da plataforma ou cole o JSON de um
+                            contato. Inclua no exemplo todos os campos que
+                            pretende mapear ou usar em condições.
                         </p>
-                        <div class="actions">
+                        <div class="capture-row">
                             <AppButton variant="secondary" @click="capture"
-                                >Capturar automaticamente</AppButton
-                            ><AppButton
-                                variant="ghost"
-                                :disabled="!snapshot.sample_payload"
-                                @click="clearSample"
-                                >Apagar exemplo</AppButton
+                                ><Radio :size="16" aria-hidden="true" />Capturar
+                                automaticamente</AppButton
+                            >
+                            <small v-if="snapshot.sample_received_at"
+                                >Último exemplo em
+                                {{
+                                    new Date(
+                                        snapshot.sample_received_at,
+                                    ).toLocaleString('pt-BR')
+                                }}</small
+                            >
+                            <small v-else
+                                >Após clicar, envie um evento para a URL do
+                                passo 1 em até 10 minutos.</small
                             >
                         </div>
-                        <p v-if="snapshot.capture_until" role="status">
+                        <p
+                            v-if="snapshot.capture_until"
+                            class="capture-info"
+                            role="status"
+                        >
                             Aguardando requisição até
                             {{
                                 new Date(
                                     snapshot.capture_until,
                                 ).toLocaleTimeString('pt-BR')
                             }}.
+                            {{
+                                snapshot.status === 'active'
+                                    ? 'O Webhook está ativo e também processará o evento.'
+                                    : 'Em Teste, os dados do contato serão preservados.'
+                            }}
                         </p>
-                        <p v-if="!snapshot.sample_received_at">
-                            Nenhuma requisição recebida ou exemplo salvo.
-                        </p>
-                        <label
-                            >JSON de exemplo<Textarea
-                                v-model="payload"
-                                class="font-mono"
-                                rows="8"
-                                placeholder='{"cliente":{"telefone":"5527999999999"}}'
-                                spellcheck="false"
-                        /></label>
-                        <AppFieldHelp label="Ajuda">
-                            O último exemplo fica armazenado até ser substituído
-                            ou apagado.
-                        </AppFieldHelp>
-                        <div class="actions">
+                        <label for="sample">JSON de exemplo</label>
+                        <Textarea
+                            id="sample"
+                            v-model="payload"
+                            class="sample font-mono"
+                            rows="7"
+                            aria-describedby="sample-help"
+                            placeholder='{"cliente":{"telefone":"5527999999999"}}'
+                            spellcheck="false"
+                        />
+                        <div class="actions sample-actions">
                             <AppButton
                                 variant="secondary"
                                 :disabled="!payload.trim()"
                                 @click="importPayload"
-                                >Identificar campos</AppButton
-                            ><AppButton
-                                variant="secondary"
-                                :disabled="!payload.trim()"
-                                @click="simulate"
-                                >Simular sem alterar dados</AppButton
+                            >
+                                <ScanSearch
+                                    :size="16"
+                                    aria-hidden="true"
+                                />Identificar campos
+                            </AppButton>
+                            <AppButton
+                                v-if="snapshot.sample_payload"
+                                variant="ghost"
+                                @click="clearSample"
+                                ><Trash2 :size="16" aria-hidden="true" />Apagar
+                                exemplo</AppButton
                             >
                         </div>
-                        <details v-if="sources.length">
+                        <small id="sample-help"
+                            >“Identificar campos” salva o exemplo e atualiza as
+                            opções dos passos 3 e 4. Você pode apagar o exemplo
+                            depois, sem perder os campos.</small
+                        >
+                        <details
+                            v-if="sources.length"
+                            class="field-browser"
+                            @toggle="
+                                browsing = ($event.target as HTMLDetailsElement)
+                                    .open
+                            "
+                        >
                             <summary>
                                 {{ sources.length }}
                                 {{
@@ -563,15 +802,56 @@ onBeforeUnmount(() => {
                                         ? 'campo identificado'
                                         : 'campos identificados'
                                 }}
+                                · Pesquisar e mapear
                             </summary>
-                            <ul>
-                                <li v-for="source in sources" :key="source.key">
-                                    <code>{{ source.label }}</code>
-                                    <small>({{ source.type }})</small>
-                                </li>
-                            </ul>
+                            <template v-if="browsing"
+                                ><div class="relative my-3">
+                                    <Search
+                                        class="absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground"
+                                        aria-hidden="true"
+                                        :size="16"
+                                    />
+                                    <Input
+                                        v-model="fieldQuery"
+                                        type="search"
+                                        aria-label="Pesquisar campos identificados"
+                                        placeholder="Pesquisar por nome ou caminho"
+                                        class="pl-9"
+                                        @keydown.enter.prevent
+                                    />
+                                </div>
+                                <ul
+                                    v-if="matchingSources.length"
+                                    class="source-list"
+                                >
+                                    <li
+                                        v-for="source in matchingSources"
+                                        :key="source.value"
+                                    >
+                                        <code>{{ source.label }}</code
+                                        ><small>{{ source.detail }}</small>
+                                        <button
+                                            type="button"
+                                            :aria-label="`Mapear ${source.label}`"
+                                            @click="addMapping(source.value)"
+                                        >
+                                            + Mapear
+                                        </button>
+                                    </li>
+                                </ul>
+                                <p v-else>
+                                    Nenhum campo encontrado. Tente outro nome ou
+                                    caminho.
+                                </p>
+                            </template>
                         </details>
-                        <div v-if="simulation" class="preview" role="status">
+                        <div
+                            v-if="simulation"
+                            id="simulation"
+                            tabindex="-1"
+                            class="preview"
+                            role="status"
+                        >
                             <strong>Simulado — sem alterações no CRM</strong>
                             <dl class="simulation-summary">
                                 <div>
@@ -599,6 +879,37 @@ onBeforeUnmount(() => {
                                     </dd>
                                 </div>
                             </dl>
+                            <p v-if="simulation.matched_rules.length">
+                                {{
+                                    simulation.matched_rules
+                                        .map((i) => 'Regra ' + (i + 1))
+                                        .join(' · ')
+                                }}
+                            </p>
+                            <div
+                                v-if="
+                                    Object.keys(simulation.tag_actions).length
+                                "
+                                class="simulated-tags"
+                            >
+                                <span
+                                    v-for="(
+                                        operation, id
+                                    ) in simulation.tag_actions"
+                                    :key="id"
+                                    :class="operation"
+                                >
+                                    {{
+                                        operation === 'add'
+                                            ? 'Adicionar'
+                                            : 'Remover'
+                                    }}
+                                    {{
+                                        tags.find((t) => t.id === Number(id))
+                                            ?.name ?? 'Tag #' + id
+                                    }}
+                                </span>
+                            </div>
                             <p v-if="simulation.flow_id">
                                 Fluxo selecionado:
                                 {{
@@ -617,122 +928,82 @@ onBeforeUnmount(() => {
                             </p>
                         </div>
                     </section>
-                    <section class="section">
+                    <section id="mappings" tabindex="-1" class="section">
                         <h2><span class="step">3</span> Campos do contato</h2>
                         <p>
-                            Ligue cada campo recebido ao campo do contato que
-                            deseja preencher. Para ativar o Webhook, mapeie
-                            <strong>Telefone WhatsApp</strong> com o DDI e o
-                            número completo.
+                            Pesquise pelo nome ou caminho do campo recebido e
+                            escolha onde salvar o valor no contato. Em listas, a
+                            posição do item é fixa.
                         </p>
+                        <div
+                            class="phone-state"
+                            :class="{ mapped: phoneMapped }"
+                        >
+                            <component
+                                :is="phoneMapped ? CircleCheck : CircleAlert"
+                                :size="16"
+                                aria-hidden="true"
+                            />
+                            {{
+                                phoneMapped
+                                    ? 'Telefone WhatsApp mapeado'
+                                    : 'Para ativar, mapeie o Telefone WhatsApp'
+                            }}
+                            · Use o número completo com DDI.
+                        </div>
+                        <button
+                            v-if="!sources.length || exampleChanged"
+                            class="inline-link"
+                            type="button"
+                            @click="goTo('payload')"
+                        >
+                            {{
+                                exampleChanged
+                                    ? 'Atualize os campos do exemplo no passo 2'
+                                    : 'Identifique os campos no passo 2 para começar'
+                            }}
+                            <ArrowRight :size="14" aria-hidden="true" />
+                        </button>
                         <p v-if="errors.mappings" class="form-error">
                             {{ errors.mappings }}
-                        </p>
-                        <p v-if="!form.mappings.length">
-                            Adicione o primeiro mapeamento para escolher a
-                            origem do telefone.
                         </p>
                         <div
                             v-for="(mapping, index) in form.mappings"
                             :key="index"
                             class="mapping"
                         >
-                            <label :for="`source-${index}`"
-                                >Origem {{ index + 1
-                                }}<AppSelect
-                                    :id="`source-${index}`"
-                                    v-model="mapping.source"
-                                    :aria-label="`Origem ${index + 1}`"
-                                    :aria-invalid="
-                                        Boolean(
-                                            errors[
-                                                `mappings.${index}.source_path`
-                                            ],
-                                        )
-                                    "
-                                    :aria-describedby="`source-error-${index}`"
-                                    ><option value="">
-                                        Selecione um campo recebido
-                                    </option>
-                                    <option
-                                        v-if="
-                                            mapping.source &&
-                                            !sources.some(
-                                                (s) => s.key === mapping.source,
-                                            )
-                                        "
-                                        :value="mapping.source"
-                                    >
-                                        {{ sourceLabel(mapping.source) }}
-                                    </option>
-                                    <option
-                                        v-for="source in sources"
-                                        :key="source.key"
-                                        :value="source.key"
-                                    >
-                                        {{ source.label }}
-                                    </option></AppSelect
-                                ><span
-                                    v-if="
-                                        errors[`mappings.${index}.source_path`]
-                                    "
-                                    :id="`source-error-${index}`"
-                                    class="form-error"
-                                    >{{
-                                        errors[`mappings.${index}.source_path`]
-                                    }}</span
-                                ><small
-                                    v-else-if="
-                                        mapping.source &&
-                                        !sources.some(
-                                            (s) => s.key === mapping.source,
-                                        )
-                                    "
-                                    >Origem ausente no exemplo atual.</small
-                                ></label
-                            >
+                            <WebhookSearchSelect
+                                :id="`source-${index}`"
+                                v-model="mapping.source"
+                                :label="`Origem ${index + 1}`"
+                                :options="sources"
+                                placeholder="Pesquisar campo recebido"
+                                clearable
+                                :disabled="working"
+                                :empty="noSources"
+                                :unavailable="missingSource(mapping.source)"
+                                :hint="sourceHint(mapping.source)"
+                                :error="errors[`mappings.${index}.source_path`]"
+                            />
                             <ArrowRight
                                 class="mapping-arrow"
                                 :size="16"
                                 aria-hidden="true"
                             />
-                            <label :for="`target-${index}`"
-                                >Destino {{ index + 1
-                                }}<AppSelect
-                                    :id="`target-${index}`"
-                                    v-model="mapping.target"
-                                    :aria-label="`Destino ${index + 1}`"
-                                    :aria-invalid="
-                                        Boolean(
-                                            errors[`mappings.${index}.target`],
-                                        )
-                                    "
-                                    :aria-describedby="`target-error-${index}`"
-                                    ><option value="native:phone">
-                                        Telefone WhatsApp (obrigatório)
-                                    </option>
-                                    <option value="native:display_name">
-                                        Nome
-                                    </option>
-                                    <option value="native:email">E-mail</option>
-                                    <option value="native:cpf">CPF</option>
-                                    <option
-                                        v-for="field in fields"
-                                        :key="field.id"
-                                        :value="`custom:${field.id}`"
-                                    >
-                                        {{ field.name }} (personalizado)
-                                    </option></AppSelect
-                                ><span
-                                    v-if="errors[`mappings.${index}.target`]"
-                                    :id="`target-error-${index}`"
-                                    class="form-error"
-                                    >{{
-                                        errors[`mappings.${index}.target`]
-                                    }}</span
-                                ></label
-                            ><AppButton
+                            <WebhookSearchSelect
+                                :id="`target-${index}`"
+                                v-model="mapping.target"
+                                :label="`Destino ${index + 1}`"
+                                :options="targets"
+                                placeholder="Pesquisar campo do contato"
+                                :disabled="working"
+                                unavailable="Campo indisponível"
+                                :hint="targetHint(mapping, index)"
+                                :error="errors[`mappings.${index}.target`]"
+                            />
+                            <AppButton
                                 variant="ghost"
+                                size="icon"
                                 :aria-label="`Remover mapeamento ${index + 1}`"
                                 :title="`Remover mapeamento ${index + 1}`"
                                 @click="form.mappings.splice(index, 1)"
@@ -740,7 +1011,10 @@ onBeforeUnmount(() => {
                             /></AppButton>
                         </div>
                         <div class="actions mapping-actions">
-                            <AppButton variant="secondary" @click="addMapping">
+                            <AppButton
+                                variant="secondary"
+                                @click="addMapping()"
+                            >
                                 <Plus :size="16" aria-hidden="true" />Adicionar
                                 mapeamento
                             </AppButton>
@@ -758,7 +1032,7 @@ onBeforeUnmount(() => {
                             o contato mantém o valor atual.
                         </small>
                     </section>
-                    <section class="section">
+                    <section id="rules" tabindex="-1" class="section">
                         <h2><span class="step">4</span> Tags e condições</h2>
                         <p>
                             As regras são avaliadas de cima para baixo. Só o
@@ -780,7 +1054,7 @@ onBeforeUnmount(() => {
                             :aria-labelledby="`rule-${index}`"
                         >
                             <div class="rule-header">
-                                <h3 :id="`rule-${index}`">
+                                <h3 :id="`rule-${index}`" tabindex="-1">
                                     Regra {{ index + 1 }}
                                 </h3>
                                 <div class="actions">
@@ -822,47 +1096,26 @@ onBeforeUnmount(() => {
                                     dados recebidos.</small
                                 >
                                 <div v-else class="condition">
-                                    <label
-                                        >Campo recebido<AppSelect
-                                            v-model="rule.source"
-                                            aria-label="Campo recebido"
-                                            ><option value="">
-                                                Selecione um campo
-                                            </option>
-                                            <option
-                                                v-if="
-                                                    rule.source &&
-                                                    !sources.some(
-                                                        (s) =>
-                                                            s.key ===
-                                                            rule.source,
-                                                    )
-                                                "
-                                                :value="rule.source"
-                                            >
-                                                Origem ausente no exemplo
-                                            </option>
-                                            <option
-                                                v-for="source in sources"
-                                                :key="source.key"
-                                                :value="source.key"
-                                            >
-                                                {{ source.label }}
-                                            </option></AppSelect
-                                        ><span
-                                            v-if="
-                                                errors[
-                                                    `tag_rules.${index}.condition.source_path`
-                                                ]
-                                            "
-                                            class="form-error"
-                                            >{{
-                                                errors[
-                                                    `tag_rules.${index}.condition.source_path`
-                                                ]
-                                            }}</span
-                                        ></label
-                                    ><span class="operator">é igual a</span
+                                    <WebhookSearchSelect
+                                        :id="`condition-${index}`"
+                                        label="Campo recebido"
+                                        v-model="rule.source"
+                                        :options="sources"
+                                        :disabled="working"
+                                        placeholder="Pesquisar campo"
+                                        clearable
+                                        :empty="noSources"
+                                        :unavailable="
+                                            missingSource(rule.source)
+                                        "
+                                        :hint="conditionHint(rule)"
+                                        :error="
+                                            errors[
+                                                `tag_rules.${index}.condition.source_path`
+                                            ]
+                                        "
+                                    />
+                                    <span class="operator">é igual a</span
                                     ><label
                                         >Tipo do valor<AppSelect
                                             v-model="rule.valueType"
@@ -927,6 +1180,7 @@ onBeforeUnmount(() => {
                                     v-model:remove="rule.remove"
                                     :tags="tags"
                                     :disabled="working"
+                                    @create="openTag(rule, $event)"
                                 >
                                     <span
                                         v-if="errors[`tag_rules.${index}.add`]"
@@ -945,50 +1199,25 @@ onBeforeUnmount(() => {
                                         }}</span
                                     >
                                 </WebhookTagActions>
-                                <label
-                                    >Executar fluxo<AppSelect
-                                        v-model="rule.flowId"
-                                        aria-label="Executar fluxo"
-                                    >
-                                        <option value="">Nenhum fluxo</option>
-                                        <option
-                                            v-if="
-                                                rule.flowId &&
-                                                !flows.some(
-                                                    (flow) =>
-                                                        String(flow.id) ===
-                                                        rule.flowId,
-                                                )
-                                            "
-                                            :value="rule.flowId"
-                                            disabled
-                                        >
-                                            {{
-                                                inactive_flows.find(
-                                                    (f) =>
-                                                        String(f.id) ===
-                                                        rule.flowId,
-                                                )?.name || 'Fluxo indisponível'
-                                            }}
-                                            (inativo)
-                                        </option>
-                                        <option
-                                            v-for="flow in flows"
-                                            :key="flow.id"
-                                            :value="String(flow.id)"
-                                        >
-                                            {{ flow.name }}
-                                        </option> </AppSelect
-                                    ><span
-                                        v-if="
-                                            errors[`tag_rules.${index}.flow_id`]
-                                        "
-                                        class="form-error"
-                                        >{{
-                                            errors[`tag_rules.${index}.flow_id`]
-                                        }}</span
-                                    ></label
-                                >
+                                <WebhookSearchSelect
+                                    :id="`flow-${index}`"
+                                    label="Executar fluxo"
+                                    v-model="rule.flowId"
+                                    :options="flowOptions"
+                                    :disabled="working"
+                                    placeholder="Nenhum fluxo"
+                                    clearable
+                                    empty="Nenhum fluxo ativo e publicado."
+                                    :unavailable="
+                                        (inactive_flows.find(
+                                            (f) => String(f.id) === rule.flowId,
+                                        )?.name || 'Fluxo indisponível') +
+                                        ' (inativo)'
+                                    "
+                                    :error="
+                                        errors[`tag_rules.${index}.flow_id`]
+                                    "
+                                />
                             </div>
                         </article>
                         <AppButton variant="secondary" @click="addRule"
@@ -1033,11 +1262,111 @@ onBeforeUnmount(() => {
                         }}.
                     </p>
                     <p v-if="receipt.warnings?.length">
-                        {{ receipt.warnings.length }} campo(s) opcional(is)
-                        ignorado(s) por valor inválido.
+                        {{ receipt.warnings.length }}
+                        {{
+                            receipt.warnings.length === 1
+                                ? 'campo opcional ignorado'
+                                : 'campos opcionais ignorados'
+                        }}
+                        por valor inválido.
                     </p>
                 </article>
             </details>
+            <AppFormDialog
+                :open="Boolean(tagRule)"
+                title="Criar tag"
+                description="A tag ficará disponível no workspace imediatamente. Salve o Webhook para aplicar a regra."
+                :busy="tagForm.processing"
+                :dirty="tagForm.isDirty"
+                @update:open="!$event && (tagRule = null)"
+                v-slot="{ close }"
+            >
+                <form @submit.prevent="saveTag">
+                    <fieldset
+                        class="form-fields"
+                        :disabled="tagForm.processing"
+                    >
+                        <div class="form-field">
+                            <label for="webhook-tag-name">Nome da tag</label>
+                            <Input
+                                id="webhook-tag-name"
+                                v-model="tagForm.name"
+                                required
+                                maxlength="100"
+                                placeholder="Ex.: Cliente VIP"
+                                :aria-invalid="Boolean(tagForm.errors.name)"
+                                :aria-describedby="
+                                    tagForm.errors.name
+                                        ? 'webhook-tag-name-error'
+                                        : undefined
+                                "
+                                @input="tagForm.clearErrors('name')"
+                            />
+                            <span
+                                v-if="tagForm.errors.name"
+                                id="webhook-tag-name-error"
+                                class="form-error"
+                                role="alert"
+                                >{{ tagForm.errors.name }}</span
+                            >
+                        </div>
+                        <div class="form-field">
+                            <label for="webhook-tag-color">Cor da tag</label>
+                            <div class="flex min-w-0 items-center gap-3">
+                                <input
+                                    id="webhook-tag-color"
+                                    v-model="tagForm.color"
+                                    type="color"
+                                    :aria-describedby="
+                                        tagForm.errors.color
+                                            ? 'webhook-tag-color-error'
+                                            : undefined
+                                    "
+                                    class="size-11 shrink-0 cursor-pointer rounded-lg border border-input p-1"
+                                    :aria-invalid="
+                                        Boolean(tagForm.errors.color)
+                                    "
+                                />
+                                <span
+                                    class="inline-flex min-w-0 items-center gap-2 rounded-full border bg-muted px-3 py-1.5 text-[13px] wrap-anywhere"
+                                >
+                                    <span
+                                        class="size-2 shrink-0 rounded-full"
+                                        :style="{
+                                            backgroundColor: tagForm.color,
+                                        }"
+                                    />
+                                    {{ tagForm.name.trim() || 'Prévia da tag' }}
+                                </span>
+                            </div>
+                            <span
+                                v-if="tagForm.errors.color"
+                                id="webhook-tag-color-error"
+                                class="form-error"
+                                role="alert"
+                                >{{ tagForm.errors.color }}</span
+                            >
+                        </div>
+                    </fieldset>
+                    <div class="form-actions">
+                        <AppButton
+                            variant="secondary"
+                            :disabled="tagForm.processing"
+                            @click="close()"
+                            >Cancelar</AppButton
+                        >
+                        <AppButton
+                            type="submit"
+                            :disabled="
+                                !tagForm.name.trim() ||
+                                tagForm.name.length > 100
+                            "
+                            :loading="tagForm.processing"
+                            >Criar e adicionar</AppButton
+                        >
+                    </div>
+                </form>
+            </AppFormDialog>
             <AppFormDialog
                 v-model:open="fieldOpen"
                 title="Criar campo personalizado"
@@ -1085,6 +1414,23 @@ onBeforeUnmount(() => {
     ></SettingsLayout>
 </template>
 <style scoped>
+/* Keep the shared notifications clear of this editor's sticky commands. */
+:global(body:has(.webhook-editor) > .app-notifications) {
+    top: auto;
+    bottom: 24px;
+    max-height: 36dvh;
+}
+@media (max-width: 1023px) {
+    :global(body:has(.webhook-editor) > .app-notifications) {
+        bottom: calc(76px + env(safe-area-inset-bottom));
+    }
+}
+.capture-info {
+    color: var(--accent-foreground);
+    background: var(--accent);
+    padding: 12px;
+    border-radius: var(--radius);
+}
 .webhook-editor {
     width: 100%;
     margin: 0 auto;
@@ -1193,7 +1539,7 @@ fieldset {
 .section > p {
     margin-bottom: 16px;
 }
-.section.service > p {
+.service > p {
     margin: 4px 0 0 26px;
     font-size: 13px;
 }
@@ -1296,17 +1642,6 @@ summary {
     font-size: 14px;
     font-weight: 500;
 }
-ul {
-    padding-left: 20px;
-    margin-top: 12px;
-}
-li {
-    font-size: 12px;
-    overflow-wrap: anywhere;
-}
-code {
-    white-space: pre-wrap;
-}
 .preview {
     padding: 16px;
     border-radius: var(--radius);
@@ -1351,9 +1686,6 @@ code {
     font-size: 12px;
 }
 @media (max-width: 768px) {
-    .webhook-editor {
-        padding: 0;
-    }
     .header-fields,
     .rule-actions,
     .condition {
@@ -1366,25 +1698,33 @@ code {
 }
 @media (max-width: 640px) {
     .mapping {
-        grid-template-columns: minmax(0, 1fr) auto;
+        position: relative;
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .mapping > div:first-child :deep(label) {
+        display: flex;
+        align-items: center;
+        min-height: 40px;
     }
     .mapping-arrow {
         display: none;
-    }
-    .mapping label:last-of-type {
-        grid-column: 1 / -1;
     }
     .mapping + .mapping {
         border-top: 1px solid var(--border);
         padding-top: 16px;
     }
     .mapping > button {
-        grid-column: 2;
-        grid-row: 1;
+        position: absolute;
+        top: 0;
+        right: 0;
+        margin: 0;
     }
-    .section > .actions > button,
-    .section > button,
-    header > button,
+    .mapping + .mapping > button {
+        top: 16px;
+    }
+
+    .mapping-actions > button,
+    .section > button:not(.inline-link),
     .url-row > button {
         width: 100%;
         white-space: normal;
@@ -1404,6 +1744,243 @@ code {
     }
     .rule-header .actions {
         gap: 0;
+    }
+}
+.editor-toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 8;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 12px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    box-shadow: 0 2px 6px rgb(15 23 42 / 5%);
+}
+.step-links,
+.step-links button,
+.editor-commands,
+.capture-row,
+.phone-state,
+.inline-link,
+.pending,
+.simulated-tags {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.step-links button,
+.inline-link {
+    font-weight: 500;
+    font-size: 13px;
+    color: var(--text-secondary);
+    border-radius: var(--radius);
+    min-height: var(--control-height);
+    padding: 0 10px;
+}
+.step-links button:hover {
+    background: var(--accent);
+    color: var(--link);
+}
+.step-links span {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    background: var(--accent);
+    border-radius: 50%;
+    color: var(--link);
+    font-size: 12px;
+}
+.step-jump {
+    display: none;
+    min-width: 0;
+}
+.pending {
+    width: 100%;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    color: var(--warning);
+    font-size: 12px;
+    gap: 2px 16px;
+}
+.pending button,
+.inline-link {
+    color: var(--link);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.inline-link {
+    padding: 0;
+    text-align: left;
+}
+.unsaved {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+}
+.section,
+.preview,
+.mapping :deep(input),
+.rule :deep(input),
+.sample {
+    scroll-margin-top: 120px;
+}
+.section[tabindex]:focus,
+.preview:focus {
+    outline: none;
+}
+.general {
+    margin-top: 16px;
+}
+.service {
+    border-top: 1px solid var(--border);
+    margin-top: 16px;
+    padding-top: 16px;
+}
+.capture-row {
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    margin-bottom: 16px;
+}
+.sample {
+    margin-top: 8px;
+    field-sizing: fixed;
+    height: 180px;
+    max-height: 50vh;
+    resize: vertical;
+    font-size: 14px;
+    line-height: 1.6;
+}
+.sample-actions > :first-child {
+    color: var(--link);
+    border-color: var(--link);
+}
+.field-browser {
+    border-top: 1px solid var(--border);
+    padding-top: 16px;
+}
+.field-browser summary {
+    color: var(--link);
+}
+.source-list {
+    max-height: 300px;
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+.source-list li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 12px;
+    padding: 4px;
+    font-size: 13px;
+}
+.source-list li + li {
+    border-top: 1px solid var(--border);
+}
+.source-list button {
+    color: var(--link);
+    font-weight: 500;
+    min-height: var(--control-height);
+    padding-inline: 8px;
+    border-radius: var(--radius);
+}
+.source-list button:hover {
+    background: var(--accent);
+}
+.source-list code {
+    overflow-wrap: anywhere;
+}
+.phone-state {
+    font-size: 13px;
+    color: var(--text-secondary);
+    padding: 10px 12px;
+    border-radius: var(--radius);
+    background: var(--muted);
+}
+.phone-state svg {
+    flex: none;
+    color: var(--warning);
+}
+.phone-state.mapped svg {
+    color: var(--success);
+}
+.simulated-tags {
+    margin-top: 8px;
+    flex-wrap: wrap;
+    font-size: 13px;
+}
+.simulated-tags span {
+    border-radius: 999px;
+    padding: 4px 10px;
+    overflow-wrap: anywhere;
+}
+.simulated-tags .add {
+    color: var(--success);
+    background: var(--success-soft);
+}
+.simulated-tags .remove {
+    color: var(--danger);
+    background: var(--danger-soft);
+}
+@container (max-width: 990px) {
+    .step-links {
+        display: none;
+    }
+    .step-jump {
+        display: block;
+        flex: 1;
+        max-width: 220px;
+    }
+}
+@media (max-width: 640px) {
+    .editor-toolbar {
+        padding: 8px;
+        column-gap: 6px;
+    }
+    .editor-commands {
+        gap: 6px;
+    }
+    .editor-commands > button {
+        padding-inline: 9px;
+        gap: 5px;
+        font-size: 13px;
+    }
+    .step-jump :deep(select) {
+        padding-left: 8px;
+        padding-right: 24px;
+        font-size: 14px;
+    }
+    .pending {
+        justify-content: flex-start;
+    }
+    .capture-row > button {
+        width: 100%;
+    }
+    .sample-actions > button {
+        flex: 1;
+        white-space: normal;
+        height: auto;
+    }
+    .source-list li {
+        gap: 6px;
+    }
+    .sample {
+        font-size: 16px;
+    }
+}
+@media (max-width: 380px) {
+    .editor-commands :deep(svg) {
+        display: none;
+    }
+    .editor-commands > button {
+        padding-inline: 7px;
     }
 }
 </style>

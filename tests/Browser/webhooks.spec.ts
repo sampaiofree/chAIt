@@ -56,6 +56,14 @@ async function create(page: Page, name: string) {
     ).toHaveAttribute('aria-current', 'page');
     await expect(page.locator('.topbar-title')).toHaveText('Configurações');
 }
+async function pick(page: Page, field: string, query: string, option: string) {
+    const input = page.getByRole('combobox', { name: field, exact: true });
+    await input.click();
+    await input.fill(query);
+    await page.getByRole('option', { name: option, exact: true }).click();
+    await expect(input).toHaveValue(option);
+}
+
 async function configure(page: Page) {
     await page.getByLabel('JSON de exemplo').fill(
         JSON.stringify(
@@ -82,15 +90,11 @@ async function configure(page: Page) {
     await page
         .getByRole('button', { name: 'Adicionar mapeamento', exact: true })
         .click();
-    await page
-        .getByRole('combobox', { name: 'Origem 1', exact: true })
-        .selectOption(JSON.stringify(['compradores', 0, 'telefone']));
+    await pick(page, 'Origem 1', 'telefone', 'compradores[0].telefone');
     await page
         .getByRole('button', { name: 'Adicionar mapeamento', exact: true })
         .click();
-    await page
-        .getByRole('combobox', { name: 'Origem 2', exact: true })
-        .selectOption(JSON.stringify(['compradores', 0, 'nome']));
+    await pick(page, 'Origem 2', 'nome', 'compradores[0].nome');
 }
 async function chooseTag(
     page: Page,
@@ -131,9 +135,7 @@ test('configure simulate activate capture and preserve pending edits', async ({
         .getByRole('button', { name: 'Adicionar regra', exact: true })
         .click();
     await page.getByLabel('Executar sempre', { exact: true }).uncheck();
-    await page
-        .getByRole('combobox', { name: 'Campo recebido', exact: true })
-        .selectOption(JSON.stringify(['compra', 'status']));
+    await pick(page, 'Campo recebido', 'status', 'compra.status');
     await page.getByLabel('Valor esperado', { exact: true }).fill('approved');
     await chooseTag(page, 'Adicionar');
     await page
@@ -155,12 +157,15 @@ test('configure simulate activate capture and preserve pending edits', async ({
     await expect(dialog).toHaveCount(0);
     await expect(
         page.getByRole('combobox', { name: 'Origem 2', exact: true }),
-    ).toHaveValue(JSON.stringify(['compradores', 0, 'nome']));
+    ).toHaveValue('compradores[0].nome');
+    const target = page.getByRole('combobox', { name: 'Destino 2' });
+    await target.click();
+    await target.fill('origem web');
     await expect(
-        page
-            .getByRole('combobox', { name: 'Destino 2', exact: true })
-            .locator('option'),
-    ).toContainText(['Origem Webhook (personalizado)']);
+        page.getByRole('option', { name: 'Origem Webhook' }),
+    ).toBeVisible();
+    await target.press('Escape');
+    await expect(target).toHaveValue('Nome');
     await page
         .getByRole('combobox', { name: /^Estado ao salvar/ })
         .selectOption('active');
@@ -226,7 +231,7 @@ test('configure simulate activate capture and preserve pending edits', async ({
     await expect(page.getByLabel('JSON de exemplo')).toHaveValue('');
     await expect(
         page.getByRole('combobox', { name: 'Origem 1', exact: true }),
-    ).toHaveValue(JSON.stringify(['compradores', 0, 'telefone']));
+    ).toHaveValue('compradores[0].telefone');
     await page.locator('.receipts summary').click();
     await expect(page.locator('.receipts')).toContainText('Processado');
     const workspaceList = page.url().replace(/\/\d+$/, '');
@@ -264,18 +269,14 @@ test('activation and payload errors keep values next to the affected fields', as
     await expect(page.getByRole('alert')).toContainText('JSON inválido');
     await expect(page.getByLabel('JSON de exemplo')).toHaveValue('{oops');
     await configure(page);
-    await page
-        .getByRole('combobox', { name: 'Destino 2', exact: true })
-        .selectOption('native:phone');
+    await pick(page, 'Destino 2', 'whats', 'Telefone WhatsApp');
     await page
         .getByRole('button', { name: 'Salvar alterações', exact: true })
         .click();
-    await expect(page.locator('#target-error-1')).toHaveText(
+    await expect(page.locator('#target-1-help')).toHaveText(
         'Este destino já está mapeado.',
     );
-    await page
-        .getByRole('combobox', { name: 'Destino 2', exact: true })
-        .selectOption('native:display_name');
+    await pick(page, 'Destino 2', 'nome', 'Nome');
     await page
         .getByRole('button', { name: 'Adicionar regra', exact: true })
         .click();
@@ -311,9 +312,7 @@ test('test capture is automatic and does not replace unsaved JSON or mappings', 
     await page
         .getByRole('button', { name: 'Adicionar mapeamento', exact: true })
         .click();
-    await page
-        .getByRole('combobox', { name: 'Origem 1', exact: true })
-        .selectOption('["phone"]');
+    await pick(page, 'Origem 1', 'phone', 'phone');
     await page
         .getByLabel('JSON de exemplo')
         .fill('{"phone":"5527999999999","status":"rascunho"}');
@@ -324,7 +323,168 @@ test('test capture is automatic and does not replace unsaved JSON or mappings', 
     await expect(page.getByLabel('JSON de exemplo')).toHaveValue(/rascunho/);
     await expect(
         page.getByRole('combobox', { name: 'Origem 1', exact: true }),
-    ).toHaveValue('["phone"]');
+    ).toHaveValue('phone');
+});
+
+test('search across a large payload, map directly and preserve choices on Escape', async ({
+    page,
+}, testInfo) => {
+    await login(page);
+    await create(page, 'Campos aninhados');
+    const sample = page.getByLabel('JSON de exemplo');
+    await sample.fill(
+        JSON.stringify(
+            {
+                campos: Array.from({ length: 450 }, (_, i) => ({
+                    codigo: i,
+                    unidade: 'Teste',
+                })),
+                cliente: {
+                    endereco: { cidade: 'Curitiba' },
+                    telefone: '5527999999999',
+                },
+                pedido: { entrega: { cidade: 'Vitória' }, situação: 'Pago' },
+            },
+            null,
+            2,
+        ),
+    );
+    await page.getByRole('button', { name: 'Identificar campos' }).click();
+    await page.getByText('904 campos identificados', { exact: false }).click();
+    const lookup = page.getByRole('searchbox', {
+        name: 'Pesquisar campos identificados',
+    });
+    await lookup.fill('TEL cliente');
+    await page.getByRole('button', { name: 'Mapear cliente.telefone' }).click();
+    const first = page.getByRole('combobox', { name: 'Origem 1' });
+    await expect(first).toHaveValue('cliente.telefone');
+    await expect(
+        page.getByRole('combobox', { name: 'Destino 1' }),
+    ).toBeFocused();
+    await page.getByRole('button', { name: 'Adicionar mapeamento' }).click();
+    const second = page.getByRole('combobox', { name: 'Origem 2' });
+    await expect(second).toBeFocused();
+    await second.click();
+    await expect(
+        page.getByRole('option', { name: 'cliente.telefone' }),
+    ).toBeAttached();
+    await second.fill('cidade');
+    await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(2);
+    await page.screenshot({
+        path: testInfo.outputPath('search-results.png'),
+        animations: 'disabled',
+    });
+    await second.press('ArrowDown');
+    await second.press('Enter');
+    await expect(second).toHaveValue('pedido.entrega.cidade');
+    await second.click();
+    await second.fill('naoexiste');
+    await expect(
+        page.getByText('Nenhum resultado. Tente outro termo.'),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Limpar pesquisa' }).click();
+    await expect(second).toHaveValue('');
+    await second.press('Escape');
+    await expect(second).toHaveValue('pedido.entrega.cidade');
+    await pick(page, 'Destino 2', 'curso', 'Curso IA');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page
+        .getByRole('combobox', { name: 'Ir para etapa' })
+        .selectOption('rules');
+    await expect(page.locator('#rules h2')).toBeInViewport();
+    await page.getByRole('button', { name: 'Adicionar regra' }).click();
+    await page.getByLabel('Executar sempre').uncheck();
+    await pick(page, 'Campo recebido', 'situacao', 'pedido.situação');
+    await page.getByLabel('Valor esperado').fill('Pago');
+    await pick(page, 'Executar fluxo', 'publicado', 'Acompanhamento publicado');
+    await page.getByRole('button', { name: 'Limpar Executar fluxo' }).click();
+    await expect(
+        page.getByRole('combobox', { name: 'Executar fluxo' }),
+    ).toHaveValue('');
+    await chooseTag(page, 'Adicionar');
+    await page
+        .getByRole('button', { name: 'Simular sem alterar dados' })
+        .click();
+    await expect(page.locator('#simulation')).toContainText('Regra 1');
+    await expect(page.locator('#simulation')).toContainText(
+        'Adicionar Interesse IA',
+    );
+    await expect(page.locator('#simulation')).toBeInViewport();
+    await expect(
+        page.getByRole('button', { name: 'Salvar alterações' }),
+    ).toBeInViewport();
+    await noOverflow(page);
+    await page.screenshot({
+        path: testInfo.outputPath('simulation-mobile.png'),
+    });
+    await sample.fill('{"cliente":{"telefone":"5527999999999"}}');
+    await expect(page.locator('#simulation')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Identificar campos' }).click();
+    await expect(second).toHaveValue('pedido.entrega.cidade');
+    await expect(page.locator('#source-1-help')).toContainText(
+        'não aparece neste exemplo',
+    );
+    await expect(page.locator('#condition-0-help')).toContainText(
+        'pedido.situação',
+    );
+});
+
+test('create the first tag from a rule, handle duplicates and keep the draft', async ({
+    page,
+}) => {
+    await login(page);
+    await page.route(
+        /\/workspaces\/\d+\/webhooks\/\d+$/,
+        async (route) => {
+            const response = await route.fetch();
+            const data = await response.json();
+            data.props.tags = [];
+            await route.fulfill({ response, json: data });
+        },
+        { times: 1 },
+    );
+    await create(page, 'Nova regra');
+    await configure(page);
+    await page
+        .getByLabel('Nome do Webhook', { exact: true })
+        .fill('Edição pendente');
+    const addRule = page.getByRole('button', { name: 'Adicionar regra' });
+    await addRule.click();
+    await addRule.click();
+    const second = page.getByRole('article', { name: 'Regra 2' });
+    await second.getByRole('button', { name: 'Criar primeira tag' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Criar tag' });
+    const name = dialog.getByLabel('Nome da tag');
+    const submit = dialog.getByRole('button', { name: 'Criar e adicionar' });
+    await expect(submit).toBeDisabled();
+    await name.fill('Interesse IA');
+    await submit.click();
+    await expect(dialog.getByRole('alert')).toContainText('já está cadastrado');
+    await name.fill('Primeira compra');
+    await submit.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(
+        second.getByRole('button', {
+            name: 'Desfazer adição da tag Primeira compra',
+        }),
+    ).toBeVisible();
+    await expect(
+        page.getByLabel('Nome do Webhook', { exact: true }),
+    ).toHaveValue('Edição pendente');
+    await expect(page.getByRole('combobox', { name: 'Origem 2' })).toHaveValue(
+        'compradores[0].nome',
+    );
+    const first = page.getByRole('article', { name: 'Regra 1' });
+    await expect(first.getByText('Primeira compra')).toHaveCount(0);
+    await first.getByRole('button', { name: 'Criar tag' }).click();
+    await expect(name).toHaveValue('');
+    await dialog.getByRole('button', { name: 'Cancelar' }).click();
+    await first
+        .getByRole('button', { name: 'Adicionar ou remover tags' })
+        .click();
+    await expect(
+        page.getByRole('button', { name: 'Adicionar tag Primeira compra' }),
+    ).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('tag actions can be switched, combined, saved and undone on mobile', async ({
@@ -332,19 +492,6 @@ test('tag actions can be switched, combined, saved and undone on mobile', async 
 }, testInfo) => {
     await login(page);
     await create(page, 'Seleção de tags');
-    await page.reload();
-    const token = await page
-        .locator('meta[name="csrf-token"]')
-        .getAttribute('content');
-    const response = await page.request.post(
-        page.url().replace(/webhooks\/\d+$/, 'flow-tags'),
-        {
-            headers: { 'X-CSRF-TOKEN': token!, Accept: 'application/json' },
-            data: { name: 'Cliente' },
-        },
-    );
-    expect(response.ok()).toBe(true);
-    await page.reload();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole('button', { name: 'Adicionar regra' }).click();
     const trigger = page.getByRole('button', {
@@ -356,8 +503,24 @@ test('tag actions can be switched, combined, saved and undone on mobile', async 
     });
     const search = picker.getByRole('searchbox');
     await expect(search).toBeFocused();
-    await search.fill('inexistente');
+    await search.fill('Cliente');
     await expect(picker).toContainText('Nenhuma tag encontrada');
+    await picker.getByRole('button', { name: 'Criar tag' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Criar tag' });
+    const name = dialog.getByLabel('Nome da tag');
+    await expect(name).toBeFocused();
+    await expect(name).toHaveValue('Cliente');
+    await dialog.getByLabel('Cor da tag').fill('#4338ca');
+    await page.screenshot({
+        path: testInfo.outputPath('create-tag-mobile.png'),
+        animations: 'disabled',
+    });
+    await dialog.getByRole('button', { name: 'Criar e adicionar' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(
+        page.getByRole('button', { name: 'Desfazer adição da tag Cliente' }),
+    ).toBeVisible();
+    await trigger.click();
     await search.fill('interesse');
     const add = picker.getByRole('button', {
         name: 'Adicionar tag Interesse IA',
@@ -371,7 +534,9 @@ test('tag actions can be switched, combined, saved and undone on mobile', async 
     await expect(add).toHaveAttribute('aria-pressed', 'false');
     await expect(remove).toHaveAttribute('aria-pressed', 'true');
     await search.clear();
-    await picker.getByRole('button', { name: 'Adicionar tag Cliente' }).click();
+    await expect(
+        picker.getByRole('button', { name: 'Adicionar tag Cliente' }),
+    ).toHaveAttribute('aria-pressed', 'true');
     await noOverflow(page);
     await page.screenshot({
         path: testInfo.outputPath('tag-picker-mobile.png'),
@@ -429,7 +594,7 @@ test('webhook configuration respects themes viewports keyboard and modal behavio
             theme,
         );
 
-        for (const width of [390, 768, 1024, 1280, 1440]) {
+        for (const width of [320, 390, 768, 1024, 1280, 1440]) {
             await page.setViewportSize({ width, height: 900 });
             await noOverflow(page);
             await expect
@@ -473,11 +638,24 @@ test('webhook configuration respects themes viewports keyboard and modal behavio
                 fullPage: true,
                 animations: 'disabled',
             });
-            await page
-                .getByRole('heading', { name: /Campos do contato/ })
-                .evaluate((heading) =>
-                    heading.scrollIntoView({ block: 'start' }),
-                );
+
+            const jump = page.getByRole('combobox', { name: 'Ir para etapa' });
+
+            if (await jump.isVisible()) {
+                await jump.selectOption('mappings');
+            } else {
+                await page
+                    .getByRole('navigation', { name: 'Etapas do Webhook' })
+                    .getByRole('button', { name: /Campos do contato/ })
+                    .click();
+            }
+
+            await expect(page.locator('#mappings h2')).toBeInViewport();
+            expect(
+                await page
+                    .locator('.webhook-editor')
+                    .evaluate((el) => el.scrollWidth <= el.clientWidth),
+            ).toBe(true);
             await page.screenshot({
                 path: testInfo.outputPath(`webhooks-${theme}-${width}.png`),
                 fullPage: true,
